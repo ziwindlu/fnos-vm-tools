@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Logs / local artifacts
+*.log
+tmp/
+out/
+dist/
+
+# VM disk images and backups (never commit these)
+*.qcow2
+*.vmdk
+*.vdi
+*.img
+*.iso
+*.ova
+*.ovf
