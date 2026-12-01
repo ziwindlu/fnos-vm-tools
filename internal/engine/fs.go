@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 )
 
-// FS is the file access seam used by the engine. Engine code never calls os.*
-// directly: every read and write goes through this interface, which makes the
+// FS is the file access seam used by the engine. Engine code never calls the
+// os package directly: every read and write goes through this interface, which makes the
 // write path fully testable with a fake filesystem.
 type FS interface {
 	ReadFile(name string) ([]byte, error)

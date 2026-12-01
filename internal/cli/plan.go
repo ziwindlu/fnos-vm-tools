@@ -137,7 +137,11 @@ func runPlan(cmd *cobra.Command, opts *Options, query, mac string) error {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(output)
+		if err := encoder.Encode(output); err != nil {
+			return err
+		}
+		opts.jsonEmitted = true
+		return nil
 	}
 
 	out := cmd.OutOrStdout()

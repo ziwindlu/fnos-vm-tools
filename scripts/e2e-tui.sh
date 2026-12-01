@@ -19,6 +19,11 @@ export GOMODCACHE="$GOPATH/pkg/mod"
 export GOCACHE="$GOPATH/build"
 export GOFLAGS="${GOFLAGS:--mod=mod}"
 
+if ! command -v go >/dev/null 2>&1; then
+	printf 'SKIP: 未找到 go，跳过真终端 E2E（安装 Go 1.24+ 后重跑：bash scripts/e2e-tui.sh）\n'
+	exit 0
+fi
+
 if ! command -v tmux >/dev/null 2>&1; then
 	printf 'SKIP: 未安装 tmux，跳过真终端 E2E（自动测试见 go test ./internal/tui/...）\n'
 	exit 0
@@ -46,10 +51,12 @@ if ! tmux new-session -d -s "$PROBE" true 2>"$WORK/tmux-probe.err"; then
 fi
 tmux kill-session -t "$PROBE" >/dev/null 2>&1 || true
 
+FAILED=0
+
 cleanup() {
 	tmux kill-session -t "$SESSION" >/dev/null 2>&1 || true
-	if [ "${KEEP_E2E:-0}" = "1" ]; then
-		printf '\n保留现场: %s\n' "$WORK"
+	if [ "${KEEP_E2E:-0}" = "1" ] || [ "$FAILED" -eq 1 ]; then
+		printf '\n保留现场: %s（终端快照: %s/pane.txt）\n' "$WORK" "$WORK"
 		return
 	fi
 	rm -rf "$WORK"
@@ -62,6 +69,7 @@ ok() {
 }
 
 fail() {
+	FAILED=1
 	printf '\n  FAIL %s\n' "$1" >&2
 	if [ -f "$WORK/pane.txt" ]; then
 		printf -- '--- tmux pane ---\n' >&2
@@ -110,6 +118,14 @@ wait_for_absent() {
 send() {
 	tmux send-keys -t "$SESSION" "$@"
 	sleep 0.4
+}
+
+file_sha() {
+	if command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{print $1}'
+	else
+		sha256sum "$1" | awk '{print $1}'
+	fi
 }
 
 # select_vm_ovs filters the list down to vm-ovs and opens its plan page.
@@ -199,7 +215,8 @@ start_session "env $SESSION_ENV $BIN tui --root $ROOT"
 wait_for "标题"
 wait_for "域名称"
 wait_for "Windows 11 LTSC"
-ok "列表页：标题/域名称/状态/网卡 列名与本机 VM"
+wait_for "当前网卡类型"
+ok "列表页：标题/域名称/状态/当前网卡类型 列名与本机 VM"
 
 select_vm_ovs
 wait_for "bridge → network=default"
@@ -226,6 +243,20 @@ fi
 ls "$QEMU"/fnvm-backups/vm-ovs.*.xml >/dev/null 2>&1 || fail "未生成备份文件"
 grep -q "define $QEMU/vm-ovs.xml" "$FNVM_VIRSH_LOG" || fail "假 virsh 未收到 define 调用"
 ok "磁盘与 virsh：XML 已切换、OVS 块已移除、备份落盘、define 被调用"
+
+# --- 同一假根：TUI 与 CLI 两套入口结果一致（sha256 可对齐）----------------
+printf '真终端：CLI 与 TUI 结果对齐 ...\n'
+tmux kill-session -t "$SESSION" >/dev/null 2>&1 || true
+tui_sha="$(file_sha "$QEMU/vm-ovs.xml")"
+"$BIN" rollback vm-ovs --root "$ROOT" --no-virsh </dev/null >"$WORK/cli-rollback.out" 2>&1 ||
+	fail "同一假根上 CLI rollback 失败: $(cat "$WORK/cli-rollback.out")"
+rollback_sha="$(file_sha "$QEMU/vm-ovs.xml")"
+[ "$rollback_sha" != "$tui_sha" ] || fail "rollback 未把 XML 恢复到原始内容"
+"$BIN" apply vm-ovs --root "$ROOT" --no-virsh --yes </dev/null >"$WORK/cli-apply.out" 2>&1 ||
+	fail "同一假根上 CLI apply 失败: $(cat "$WORK/cli-apply.out")"
+cli_sha="$(file_sha "$QEMU/vm-ovs.xml")"
+[ "$cli_sha" = "$tui_sha" ] || fail "CLI apply 与 TUI apply 写出的 XML sha256 不一致: $cli_sha vs $tui_sha"
+ok "同一假根：TUI apply 与 CLI apply 的 XML sha256 一致，rollback 恢复原文件"
 
 # --- 取消路径 n：不写盘 --------------------------------------------------
 printf '真终端：取消路径 ...\n'

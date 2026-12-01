@@ -292,3 +292,74 @@ func TestPlanNoopJSON(t *testing.T) {
 		t.Errorf("no-op diff 应为空, got %v", out["diff"])
 	}
 }
+
+func TestVersionCommand(t *testing.T) {
+	code, stdout, stderr := run(t, "version")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	for _, want := range []string{"fnvm ", "commit:", "go: "} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("version 输出缺少 %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestVersionCommandJSON(t *testing.T) {
+	code, stdout, stderr := run(t, "version", "--json")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	var out map[string]string
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("version --json 不是合法 JSON: %v\n%s", err, stdout)
+	}
+	for _, key := range []string{"version", "commit", "go"} {
+		if out[key] == "" {
+			t.Errorf("version JSON 缺少 %q: %+v", key, out)
+		}
+	}
+}
+
+func TestJSONErrorOnUsageFailure(t *testing.T) {
+	code, stdout, _ := run(t, "plan", "no-such-vm", "--root", fakeroot(t), "--no-virsh", "--json")
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	var envelope struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Kind    string `json:"kind"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+		t.Fatalf("失败场景 --json 必须是合法 JSON: %v\n%s", err, stdout)
+	}
+	if envelope.Error.Code != 2 || envelope.Error.Kind != "usage" {
+		t.Errorf("错误码/类型 = %+v，期望 code=2 kind=usage", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "no-such-vm") {
+		t.Errorf("错误信息应包含 VM 名称: %+v", envelope.Error)
+	}
+}
+
+func TestJSONErrorOnRuntimeFailure(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-root")
+	code, stdout, _ := run(t, "list", "--root", missing, "--json")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	var envelope struct {
+		Error struct {
+			Code int    `json:"code"`
+			Kind string `json:"kind"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+		t.Fatalf("失败场景 --json 必须是合法 JSON: %v\n%s", err, stdout)
+	}
+	if envelope.Error.Code != 1 || envelope.Error.Kind != "runtime" {
+		t.Errorf("错误码/类型 = %+v，期望 code=1 kind=runtime", envelope.Error)
+	}
+}

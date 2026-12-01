@@ -1,7 +1,7 @@
 fnvm · 飞牛虚拟机 NAT 切换
 扫描目录: /fake/etc/libvirt/qemu  ·  共 3 台虚拟机
 
-标题                    域名称          状态        网卡            
+标题                    域名称          状态        当前网卡类型    
 ▸ Ubuntu 24.04            vm-default      shut off    network:default 
   Windows 11 LTSC         vm-ovs          shut off    bridge          
   Debian 12               vm-running      running     bridge          

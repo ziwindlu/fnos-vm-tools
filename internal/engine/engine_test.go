@@ -463,19 +463,19 @@ func TestApplyConflictExpectedSHA(t *testing.T) {
 func TestApplyConflictDuringBackupWindow(t *testing.T) {
 	fsys := seededFS(t, ovsXML)
 	runner := readyRunner()
-	reads := 0
+	// The external edit lands exactly while this run writes its backup. The
+	// conflict re-read must therefore happen *after* the backup (right before
+	// the atomic write), not before it: otherwise an edit made during the
+	// backup window is clobbered without a conflict.
 	fsys.Fail = func(op, path string) error {
-		if op == "read" && path == vmPath {
-			reads++
-			if reads == 2 {
-				fsys.SeedFile(vmPath, []byte(defaultXML), 0o600)
-			}
+		if op == "write" && strings.HasPrefix(path, backupDir+"/") {
+			fsys.SeedFile(vmPath, []byte(defaultXML), 0o600)
 		}
 		return nil
 	}
 	e := newEngine(fsys, runner)
 
-	_, err := e.Apply("vm-ovs", engine.ApplyOptions{})
+	result, err := e.Apply("vm-ovs", engine.ApplyOptions{})
 	if !errors.Is(err, engine.ErrConflict) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
@@ -487,6 +487,11 @@ func TestApplyConflictDuringBackupWindow(t *testing.T) {
 			t.Errorf("冲突（exit 4）时不应留下会成为「最新备份」的旧版本备份: %s", file)
 		}
 	}
+	if result.Backup != "" {
+		t.Errorf("冲突时 result.Backup 应为空，实际 %q", result.Backup)
+	}
+	wantStep(t, result.Steps, engine.StepBackup, engine.StatusSkipped)
+	wantStep(t, result.Steps, engine.StepRewrite, engine.StatusFail)
 }
 
 func TestApplyBackupDirOverride(t *testing.T) {

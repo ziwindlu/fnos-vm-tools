@@ -68,6 +68,7 @@ define 或 net-ensure 失败时会用本次备份自动回滚文件并重新 vir
 				if err := encodeJSON(cmd, result); err != nil {
 					return err
 				}
+				opts.jsonEmitted = true
 			} else {
 				printApply(cmd, opts, result, applyErr)
 			}

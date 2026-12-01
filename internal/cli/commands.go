@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 
@@ -27,6 +28,27 @@ type Options struct {
 	NoColor    bool
 	Quiet      bool
 	Verbose    bool
+
+	// jsonEmitted records that the command already wrote its own structured
+	// payload, so the error path must not append a second JSON document.
+	jsonEmitted bool
+}
+
+// Build information, injected by cmd/fnvm through SetBuildInfo (the linker
+// sets main.version / main.commit).
+var (
+	buildVersion = "dev"
+	buildCommit  = "unknown"
+)
+
+// SetBuildInfo records the version and commit the binary was built from.
+func SetBuildInfo(version, commit string) {
+	if strings.TrimSpace(version) != "" {
+		buildVersion = version
+	}
+	if strings.TrimSpace(commit) != "" {
+		buildCommit = commit
+	}
 }
 
 // Execute runs fnvm with os.Args and returns the process exit code.
@@ -48,6 +70,14 @@ func RunWithIO(opts *Options, args []string, stdout, stderr io.Writer) int {
 
 	if err := root.Execute(); err != nil {
 		code := ExitCode(err)
+		if opts.JSON {
+			// Machine-readable failure: every error path (argument errors
+			// included) still emits one JSON document on stdout (contract 4).
+			if !opts.jsonEmitted {
+				writeJSONError(stdout, code, err)
+			}
+			return code
+		}
 		fmt.Fprintf(stderr, "fnvm: %v\n", err)
 		if code == ExitUsage {
 			fmt.Fprintln(stderr, "运行 'fnvm --help' 查看用法。")
@@ -70,6 +100,7 @@ func New(opts *Options) *cobra.Command {
   rollback <vm>   从备份恢复 XML 并 virsh define
   net ensure      保障 default NAT 网络已定义、active 且开机自启
   tui             交互界面（无参数且 stdout 是 TTY 时自动进入）
+  version         打印版本信息
 
 退出码：0 成功/无需变更，1 运行期错误，2 用法错误，3 前置条件拒绝，4 状态冲突`,
 		SilenceUsage:  true,
@@ -98,8 +129,73 @@ func New(opts *Options) *cobra.Command {
 	flags.BoolVar(&opts.Quiet, "quiet", false, "精简输出")
 	flags.BoolVar(&opts.Verbose, "verbose", false, "输出诊断信息")
 
-	root.AddCommand(newListCmd(opts), newPlanCmd(opts), newApplyCmd(opts), newRollbackCmd(opts), newNetCmd(opts), newTUICmd(opts))
+	root.AddCommand(newListCmd(opts), newPlanCmd(opts), newApplyCmd(opts), newRollbackCmd(opts),
+		newNetCmd(opts), newTUICmd(opts), newVersionCmd(opts))
 	return root
+}
+
+// jsonErrorPayload is the stable error shape printed by --json on failure.
+type jsonErrorPayload struct {
+	Code    int    `json:"code"`
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+}
+
+type jsonErrorEnvelope struct {
+	Error jsonErrorPayload `json:"error"`
+}
+
+func writeJSONError(w io.Writer, code int, err error) {
+	envelope := jsonErrorEnvelope{Error: jsonErrorPayload{
+		Code:    code,
+		Kind:    exitKind(code),
+		Message: err.Error(),
+	}}
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(envelope); err != nil {
+		fmt.Fprintf(os.Stderr, "fnvm: 输出 JSON 错误失败: %v\n", err)
+	}
+}
+
+// exitKind names the documented exit-code classes for machine consumers.
+func exitKind(code int) string {
+	switch code {
+	case ExitUsage:
+		return "usage"
+	case ExitPrecondition:
+		return "precondition"
+	case ExitConflict:
+		return "conflict"
+	case ExitRuntime:
+		return "runtime"
+	default:
+		return "ok"
+	}
+}
+
+func newVersionCmd(opts *Options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "打印版本信息",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.JSON {
+				opts.jsonEmitted = true
+				return encodeJSON(cmd, map[string]string{
+					"version": buildVersion,
+					"commit":  buildCommit,
+					"go":      runtime.Version(),
+				})
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "fnvm %s\n", buildVersion)
+			fmt.Fprintf(out, "commit: %s\n", buildCommit)
+			fmt.Fprintf(out, "go: %s\n", runtime.Version())
+			return nil
+		},
+	}
 }
 
 func libvirtDir(opts *Options) string {
@@ -169,7 +265,11 @@ func runList(cmd *cobra.Command, opts *Options) error {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(items)
+		if err := encoder.Encode(items); err != nil {
+			return err
+		}
+		opts.jsonEmitted = true
+		return nil
 	}
 
 	out := cmd.OutOrStdout()

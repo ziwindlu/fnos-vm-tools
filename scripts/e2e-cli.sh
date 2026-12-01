@@ -16,6 +16,11 @@ export GOMODCACHE="$GOPATH/pkg/mod"
 export GOCACHE="$GOPATH/build"
 export GOFLAGS="${GOFLAGS:--mod=mod}"
 
+if ! command -v go >/dev/null 2>&1; then
+	printf 'SKIP: 未找到 go，跳过 CLI E2E（安装 Go 1.24+ 后重跑：bash scripts/e2e-cli.sh）\n'
+	exit 0
+fi
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/fnvm-e2e.XXXXXX")"
 ROOT="$WORK/root"
 QEMU="$ROOT/etc/libvirt/qemu"
@@ -27,10 +32,11 @@ export PATH
 
 PASS=0
 FAIL=0
+FAILED=0
 
 cleanup() {
-	if [ "${KEEP_E2E:-0}" = "1" ]; then
-		printf '\n保留现场: %s\n' "$WORK"
+	if [ "${KEEP_E2E:-0}" = "1" ] || [ "$FAILED" -eq 1 ]; then
+		printf '\n保留现场: %s（stdout: %s/out.txt, stderr: %s/err.txt）\n' "$WORK" "$WORK" "$WORK"
 		return
 	fi
 	rm -rf "$WORK"
@@ -44,6 +50,7 @@ ok() {
 
 fail() {
 	FAIL=$((FAIL + 1))
+	FAILED=1
 	printf '\n  FAIL %s\n' "$1" >&2
 	if [ -f "$WORK/out.txt" ]; then
 		printf -- '--- stdout ---\n' >&2
@@ -435,6 +442,41 @@ if [ "$(sha "$QEMU/vm-ovs.xml")" != "$(sha "$WORK/orig.xml")" ]; then
 	fail "net-ensure 失败后应恢复原 XML"
 fi
 ok "net-start 失败 → exit 1，自动回滚文件 + virsh define 回退"
+
+# ---------------------------------------------------------------------------
+printf '\n== 帮助文本 / 版本 / README 一致性 ==\n'
+expect_exit 0 "$BIN" --help
+for flag in --root --libvirt-dir --virsh --no-virsh --json --no-color --quiet --verbose; do
+	assert_contains "$WORK/out.txt" "$flag" "根帮助"
+done
+assert_contains "$WORK/out.txt" "version" "根帮助的命令列表"
+
+expect_exit 0 "$BIN" plan --help
+assert_contains "$WORK/out.txt" "--mac" "plan 帮助"
+
+expect_exit 0 "$BIN" apply --help
+for flag in --mac --dry-run --yes --force --backup-dir --create-default-network --expect-sha256; do
+	assert_contains "$WORK/out.txt" "$flag" "apply 帮助"
+done
+
+expect_exit 0 "$BIN" rollback --help
+for flag in --backup --dry-run; do
+	assert_contains "$WORK/out.txt" "$flag" "rollback 帮助"
+done
+
+expect_exit 0 "$BIN" net ensure --help
+assert_contains "$WORK/out.txt" "--create-default-network" "net ensure 帮助"
+
+# README 的命令表必须覆盖帮助里出现的每一个 flag。
+for flag in --root --libvirt-dir --virsh --no-virsh --json --no-color --quiet --verbose \
+	--mac --dry-run --yes --force --backup-dir --create-default-network --expect-sha256 --backup; do
+	assert_contains "README.md" "$flag" "README"
+done
+assert_contains "README.md" "fnvm version" "README"
+
+expect_exit 0 "$BIN" version
+assert_contains "$WORK/out.txt" "fnvm " "version 输出"
+ok "根/子命令帮助含全部 flag 且与 README 命令表一致；fnvm version 正常"
 
 # ---------------------------------------------------------------------------
 printf '\n== 汇总 ==\n'

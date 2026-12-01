@@ -274,7 +274,7 @@ func TestScanEntersList(t *testing.T) {
 		t.Errorf("扫描次数 = %d，期望 1", seams.scanner.calls)
 	}
 	view := model.View()
-	assertContains(t, view, "标题", "域名称", "状态", "网卡", "Windows 11 LTSC", "vm-ovs", "shut off", "bridge")
+	assertContains(t, view, "标题", "域名称", "状态", "当前网卡类型", "Windows 11 LTSC", "vm-ovs", "shut off", "bridge")
 	assertContains(t, view, "扫描目录: /fake/etc/libvirt/qemu")
 }
 
@@ -638,7 +638,7 @@ func TestExecutingIgnoresKeys(t *testing.T) {
 func TestStepProgressUpdatesView(t *testing.T) {
 	model, _ := planOn(t, nil)
 	model, _ = press(t, model, "enter", "y")
-	model, _ = send(t, model, stepMsg{step: engine.Step{
+	model, _ = send(t, model, stepMsg{runID: model.runID, step: engine.Step{
 		Name: engine.StepBackup, Status: engine.StatusRunning, Detail: "备份 /fake/etc/libvirt/qemu/vm-ovs.xml",
 	}})
 	view := model.View()
@@ -646,10 +646,82 @@ func TestStepProgressUpdatesView(t *testing.T) {
 	if !strings.Contains(view, "pending") && !strings.Contains(view, "ok") {
 		t.Errorf("执行页应同时展示其他步骤状态：\n%s", view)
 	}
-	model, _ = send(t, model, stepMsg{step: engine.Step{
+	model, _ = send(t, model, stepMsg{runID: model.runID, step: engine.Step{
 		Name: engine.StepBackup, Status: engine.StatusOK, Detail: "已备份到 /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml",
 	}})
 	assertContains(t, model.View(), "已备份到")
+}
+
+// --- stale async messages (regression 3-1 / 3-2) --------------------------
+
+func stepStatus(model Model, name string) engine.StepStatus {
+	for _, step := range model.steps {
+		if step.Name == name {
+			return step.Status
+		}
+	}
+	return ""
+}
+
+func TestStalePlanDoneIsIgnored(t *testing.T) {
+	model, _ := scanned(t, nil)
+	model, _ = press(t, model, "enter") // 选中第一行 vm-default，请求代次 1
+	firstSeq := model.planSeq
+	model, _ = press(t, model, "esc") // 计划未返回时退回列表
+	model, _ = press(t, model, "down")
+	model, _ = press(t, model, "enter") // 选中 vm-ovs，请求代次 2
+	if model.planSeq == firstSeq {
+		t.Fatalf("新的计划请求应生成新的代次（都是 %d）", firstSeq)
+	}
+
+	stale := engine.Plan{VM: engine.VMInfo{Name: "vm-default"}}
+	model, _ = send(t, model, planDoneMsg{seq: firstSeq, plan: stale})
+	if model.plan.VM.Name == "vm-default" {
+		t.Fatal("过期的 planDoneMsg 覆盖了当前 VM 的计划（缺少代次判断）")
+	}
+
+	fresh := engine.Plan{VM: engine.VMInfo{Name: "vm-ovs"}}
+	model, _ = send(t, model, planDoneMsg{seq: model.planSeq, plan: fresh})
+	if model.plan.VM.Name != "vm-ovs" {
+		t.Errorf("当前代次的计划未生效：%q", model.plan.VM.Name)
+	}
+}
+
+func TestStaleStepFromPreviousRunIsIgnored(t *testing.T) {
+	model, _ := planOn(t, nil)
+	model, _ = press(t, model, "enter", "y")
+	runID := model.runID
+	if runID == 0 {
+		t.Fatal("开始执行时应分配 run id")
+	}
+
+	// 上一轮 apply 残留的 step，不得落到这一轮执行页。
+	model, _ = send(t, model, stepMsg{runID: runID - 1, step: engine.Step{
+		Name: engine.StepBackup, Status: engine.StatusOK, Detail: "上一轮运行残留的备份",
+	}})
+	if got := stepStatus(model, engine.StepBackup); got != engine.StatusPending {
+		t.Errorf("残留 stepMsg 改写了本轮步骤状态：%q（缺少 run id 判断）", got)
+	}
+
+	model, _ = send(t, model, stepMsg{runID: runID, step: engine.Step{
+		Name: engine.StepBackup, Status: engine.StatusRunning, Detail: "备份中",
+	}})
+	if got := stepStatus(model, engine.StepBackup); got != engine.StatusRunning {
+		t.Errorf("本轮 stepMsg 未生效：%q", got)
+	}
+}
+
+func TestHelpDescribesGAndGOrder(t *testing.T) {
+	model, _ := scanned(t, nil)
+	model, _ = press(t, model, "?")
+	view := model.View()
+	assertContains(t, view, "g 开头", "G 末尾")
+	assertNotContains(t, view, "跳到底部/顶部")
+}
+
+func TestListHeaderUsesSpecColumnName(t *testing.T) {
+	model, _ := scanned(t, nil)
+	assertContains(t, model.View(), "当前网卡类型")
 }
 
 func TestApplyFailureShowsAutoRollback(t *testing.T) {

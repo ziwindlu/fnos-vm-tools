@@ -111,10 +111,10 @@ func (m Model) listView() string {
 
 func (m Model) tableHeader() string {
 	if m.compact() {
-		return pad("标题", colTitle) + "  " + pad("状态", colState) + "  " + pad("网卡", colNIC)
+		return pad("标题", colTitle) + "  " + pad("状态", colState) + "  " + pad("当前网卡类型", colNIC)
 	}
 	return pad("标题", colTitle) + "  " + pad("域名称", colDomain) + "  " +
-		pad("状态", colState) + "  " + pad("网卡", colNIC)
+		pad("状态", colState) + "  " + pad("当前网卡类型", colNIC)
 }
 
 func (m Model) tableRow(v vm.VM) string {
@@ -354,7 +354,7 @@ func (m Model) helpView() string {
 		"",
 		"↑↓/jk     列表移动选择；计划页滚动差异",
 		"PgUp/PgDn 计划页整页滚动差异",
-		"g/G       计划页跳到底部/顶部",
+		"g/G       计划页跳转开头 / 末尾（g 开头、G 末尾）",
 		"enter     进入计划 / 进入确认",
 		"/         过滤（实时，enter 应用，esc 清除）",
 		"r         重扫；在结果页重扫",

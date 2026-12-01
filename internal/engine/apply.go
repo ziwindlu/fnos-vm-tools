@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -107,25 +106,6 @@ func (e *Engine) Apply(query string, opts ApplyOptions) (ApplyResult, error) {
 		return result, nil
 	}
 
-	// --- conflict check (before backup) -----------------------------------
-	// Re-read the file before creating a backup: a file that changed after
-	// planning must not leave a stale backup behind, because that backup would
-	// become the "latest backup" a later plain `fnvm rollback` restores.
-	if plan.Changed {
-		current, readErr := e.fsys().ReadFile(plan.Path)
-		if readErr != nil {
-			readErr = permissionError(readErr, plan.VM.Name, fmt.Sprintf("写入前复读 %s", plan.Path))
-			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, readErr.Error())
-			return result, readErr
-		}
-		if got := sha256Hex(current); got != plan.identity.SHA256 {
-			msg := fmt.Sprintf("文件 %s 在 plan 之后已被改动（plan 时 sha256 %s，现在 %s），拒绝覆盖",
-				plan.Path, plan.identity.SHA256, got)
-			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, msg)
-			return result, fmt.Errorf("%w: %s", ErrConflict, msg)
-		}
-	}
-
 	// --- backup ------------------------------------------------------------
 	backupPath := ""
 	if plan.Changed {
@@ -140,6 +120,34 @@ func (e *Engine) Apply(query string, opts ApplyOptions) (ApplyResult, error) {
 		e.setStep(&result.Plan.Steps, StepBackup, StatusOK, "已备份到 "+backupPath)
 	} else {
 		e.setStep(&result.Plan.Steps, StepBackup, StatusSkipped, "无需变更，不创建备份")
+	}
+
+	// --- conflict re-check (after backup, right before the atomic write) ----
+	// Re-read immediately before writeAtomic so the window includes the backup
+	// write: an external edit that lands while the backup is being written is
+	// still detected. When the check conflicts, this run's backup is removed,
+	// because otherwise it would become the "latest backup" a later plain
+	// `fnvm rollback` restores over the externally edited file.
+	if plan.Changed {
+		current, readErr := e.fsys().ReadFile(plan.Path)
+		if readErr != nil {
+			readErr = permissionError(readErr, plan.VM.Name, fmt.Sprintf("写入前复读 %s", plan.Path))
+			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, readErr.Error())
+			return result, readErr
+		}
+		if got := sha256Hex(current); got != plan.identity.SHA256 {
+			if backupPath != "" {
+				_ = e.fsys().Remove(backupPath)
+				backupPath = ""
+				result.Backup = ""
+				e.setStep(&result.Plan.Steps, StepBackup, StatusSkipped,
+					"检测到外部改动：本次备份已删除，不覆盖目标文件")
+			}
+			msg := fmt.Sprintf("文件 %s 在 plan 之后已被改动（plan 时 sha256 %s，现在 %s），拒绝覆盖",
+				plan.Path, plan.identity.SHA256, got)
+			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, msg)
+			return result, fmt.Errorf("%w: %s", ErrConflict, msg)
+		}
 	}
 
 	// --- rewrite (atomic) --------------------------------------------------
@@ -328,5 +336,5 @@ func permissionError(err error, vmName, context string) error {
 }
 
 func isPermission(err error) bool {
-	return errors.Is(err, fs.ErrPermission) || os.IsPermission(err)
+	return errors.Is(err, fs.ErrPermission)
 }

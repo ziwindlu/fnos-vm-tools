@@ -125,7 +125,7 @@ func TestTeatestFullFlow(t *testing.T) {
 	tm, recorder, seams := startTeatest(t)
 
 	listView := waitForView(t, recorder, 0, "↑↓/jk 选择")
-	for _, want := range []string{"标题", "域名称", "状态", "网卡", "vm-ovs", "Windows 11 LTSC", "shut off", "bridge"} {
+	for _, want := range []string{"标题", "域名称", "状态", "当前网卡类型", "vm-ovs", "Windows 11 LTSC", "shut off", "bridge"} {
 		if !strings.Contains(listView, want) {
 			t.Errorf("列表页缺少 %q:\n%s", want, listView)
 		}
@@ -177,16 +177,23 @@ func TestTeatestFullFlow(t *testing.T) {
 		t.Errorf("Apply 调用次数 = %d，期望 1", seams.applier.applyCalls)
 	}
 
-	// q exits the program; the untouched session stream must still contain the
-	// list, diff and result screens (FinalOutput assertion).
+	// q exits the program; the final session stream must show the result screen.
+	// A WindowSizeMsg forces one more repaint first so the result frame is
+	// already written when q is processed. Earlier screens (list/plan/confirm)
+	// are asserted through the recorder and goldens above: the renderer
+	// coalesces fast intermediate frames, so requiring them in the raw stream
+	// would make this test timing dependent.
+	frames := len(recorder.snapshot())
+	tm.Send(tea.WindowSizeMsg{Width: 100, Height: 32})
+	waitForView(t, recorder, frames, "已切换为 network=default")
 	tm.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	final, err := io.ReadAll(tm.FinalOutput(t, teatest.WithFinalTimeout(5*time.Second)))
 	if err != nil {
 		t.Fatalf("读取最终输出: %v", err)
 	}
-	for _, want := range []string{"计划: Windows 11 LTSC (vm-ovs)", "--- a/vm-ovs.xml", "已切换为 network=default", "sudo fnvm rollback vm-ovs"} {
+	for _, want := range []string{"结果: 已切换为 network=default", "sudo fnvm rollback vm-ovs", "verify"} {
 		if !bytes.Contains(final, []byte(want)) {
-			t.Errorf("完整会话输出缺少 %q:\n%s", want, final)
+			t.Errorf("最终会话输出缺少 %q:\n%s", want, final)
 		}
 	}
 }

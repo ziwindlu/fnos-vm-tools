@@ -100,11 +100,19 @@ type Model struct {
 	planLoading bool
 	needsRoot   bool
 	diffScroll  int
+	// planSeq tags every plan request. A planDoneMsg carrying an older seq is
+	// discarded: without it, a slow plan for a previously selected VM would
+	// overwrite the plan of the VM selected afterwards (regression 3-1).
+	planSeq int
 
 	// execution / result
 	steps    []engine.Step
 	result   engine.ApplyResult
 	applyErr error
+	// runID tags every apply run (and its step messages) so a leftover
+	// stepMsg from a previous run can never land on the next execution screen
+	// (regression 3-2).
+	runID int
 }
 
 // New builds the initial model on the scanning screen.
@@ -128,15 +136,18 @@ type scanDoneMsg struct {
 }
 
 type planDoneMsg struct {
+	seq  int
 	plan engine.Plan
 	err  error
 }
 
 type stepMsg struct {
-	step engine.Step
+	runID int
+	step  engine.Step
 }
 
 type applyDoneMsg struct {
+	runID  int
 	result engine.ApplyResult
 	err    error
 }
@@ -167,41 +178,42 @@ func (m Model) scanCmd() tea.Cmd {
 }
 
 // planCmd plans the selected VM off the update loop, so scanning and planning
-// never block keystrokes.
-func (m Model) planCmd() tea.Cmd {
+// never block keystrokes. seq is the generation of this request; the answer is
+// dropped when a newer request has been issued in the meantime.
+func (m Model) planCmd(seq int) tea.Cmd {
 	query := m.selected.DomainName
 	applier := m.cfg.Applier
 	return func() tea.Msg {
 		if applier == nil {
-			return planDoneMsg{err: fmt.Errorf("未配置引擎，无法生成计划")}
+			return planDoneMsg{seq: seq, err: fmt.Errorf("未配置引擎，无法生成计划")}
 		}
 		plan, err := applier.Plan(query, engine.PlanOptions{})
-		return planDoneMsg{plan: plan, err: err}
+		return planDoneMsg{seq: seq, plan: plan, err: err}
 	}
 }
 
 // applyCmd runs the write path off the update loop. Force is always set: the
 // confirm screen is the interactive confirmation that stands in for --force,
 // and the engine still refuses when no confirmation screen was shown.
-func (m Model) applyCmd() tea.Cmd {
+func (m Model) applyCmd(runID int) tea.Cmd {
 	query := m.selected.DomainName
 	applier := m.cfg.Applier
 	sha := m.plan.SHA256
 	return func() tea.Msg {
 		if applier == nil {
-			return applyDoneMsg{err: fmt.Errorf("未配置引擎，无法执行")}
+			return applyDoneMsg{runID: runID, err: fmt.Errorf("未配置引擎，无法执行")}
 		}
 		result, err := applier.Apply(query, engine.ApplyOptions{
 			Force:        true,
 			ExpectSHA256: sha,
 		})
-		return applyDoneMsg{result: result, err: err}
+		return applyDoneMsg{runID: runID, result: result, err: err}
 	}
 }
 
 // waitStepCmd waits for one engine step. The update loop re-issues it after
 // every step, so progress keeps flowing while execution continues.
-func waitStepCmd(steps <-chan engine.Step) tea.Cmd {
+func waitStepCmd(steps <-chan engine.Step, runID int) tea.Cmd {
 	if steps == nil {
 		return nil
 	}
@@ -210,7 +222,7 @@ func waitStepCmd(steps <-chan engine.Step) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		return stepMsg{step: step}
+		return stepMsg{runID: runID, step: step}
 	}
 }
 
@@ -238,13 +250,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePlanDone(msg)
 
 	case stepMsg:
+		if msg.runID != m.runID {
+			// A step left over from an earlier apply run: drop it, but keep
+			// waiting for this run's own progress.
+			if m.screen == ScreenExecuting {
+				return m, waitStepCmd(m.cfg.Steps, m.runID)
+			}
+			return m, nil
+		}
 		m.applyStep(msg.step)
 		if m.screen == ScreenExecuting {
-			return m, waitStepCmd(m.cfg.Steps)
+			return m, waitStepCmd(m.cfg.Steps, m.runID)
 		}
 		return m, nil
 
 	case applyDoneMsg:
+		if msg.runID != m.runID {
+			return m, nil
+		}
 		m.result = msg.result
 		m.applyErr = msg.err
 		if len(msg.result.Steps) > 0 {
@@ -288,6 +311,11 @@ func (m Model) handleScanDone(msg scanDoneMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handlePlanDone(msg planDoneMsg) (tea.Model, tea.Cmd) {
+	if msg.seq != m.planSeq {
+		// The selected VM changed after this request was issued; the newer
+		// request owns the plan screen.
+		return m, nil
+	}
 	m.planLoading = false
 	if msg.err != nil {
 		m.planErr = msg.err
@@ -380,7 +408,8 @@ func (m Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.needsRoot = false
 		m.hint = ""
 		m.screen = ScreenPlan
-		return m, m.planCmd()
+		m.planSeq++
+		return m, m.planCmd(m.planSeq)
 	case "/":
 		m.filterInput = true
 		m.filterBuf = m.filter
@@ -474,7 +503,8 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.result = engine.ApplyResult{}
 		m.hint = ""
 		m.screen = ScreenExecuting
-		return m, tea.Batch(m.applyCmd(), waitStepCmd(m.cfg.Steps))
+		m.runID++
+		return m, tea.Batch(m.applyCmd(m.runID), waitStepCmd(m.cfg.Steps, m.runID))
 	case "n", "esc", "ctrl+c":
 		m.screen = ScreenPlan
 	case "q":

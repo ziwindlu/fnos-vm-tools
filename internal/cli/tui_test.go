@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -94,15 +95,29 @@ func TestTUIMissingVMDirStillStarts(t *testing.T) {
 
 func TestTUIRejectsJSON(t *testing.T) {
 	called := withTTY(t, true)
-	code, _, stderr := run(t, "tui", "--json")
+	code, stdout, _ := run(t, "tui", "--json")
 	if code != 2 {
 		t.Fatalf("--json exit = %d，期望 2", code)
 	}
 	if *called != 0 {
 		t.Fatal("--json 下不应启动交互界面")
 	}
-	if !strings.Contains(stderr, "--json") {
-		t.Errorf("stderr 未说明 --json 不支持: %s", stderr)
+	// --json 失败也要输出结构化错误（stdout 上一条 JSON 文档）。
+	var envelope struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Kind    string `json:"kind"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+		t.Fatalf("--json 失败输出不是合法 JSON: %v\n%s", err, stdout)
+	}
+	if envelope.Error.Code != 2 || envelope.Error.Kind != "usage" {
+		t.Errorf("错误码/类型 = %+v，期望 code=2 kind=usage", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "--json") {
+		t.Errorf("错误信息未说明 --json 不支持: %+v", envelope.Error)
 	}
 }
 

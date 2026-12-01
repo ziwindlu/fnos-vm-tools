@@ -45,6 +45,7 @@ func newNetEnsureCmd(opts *Options) *cobra.Command {
 				if err := encodeJSON(cmd, result); err != nil {
 					return err
 				}
+				opts.jsonEmitted = true
 			} else {
 				printNetEnsure(cmd, opts, result, ensureErr)
 			}

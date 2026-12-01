@@ -2,8 +2,8 @@
 // rewrite, virsh define, default-network ensure and rollback.
 //
 // Everything in this package is expressed against two seams: FS (file access)
-// and virsh.Runner (process execution). Engine code never calls os.* or exec.*
-// directly; the real FS lives in realfs.go and tests inject fakes from
+// and virsh.Runner (process execution). Engine code never calls the os or exec
+// packages directly; the real FS lives in realfs.go and tests inject fakes from
 // internal/testenv.
 package engine
 

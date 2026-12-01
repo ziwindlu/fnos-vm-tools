@@ -12,6 +12,9 @@ tmp/
 out/
 dist/
 
+# Workspace-local Go caches (scripts set GOPATH/GOMODCACHE/GOCACHE here)
+.gopath/
+
 # VM disk images and backups (never commit these)
 *.qcow2
 *.vmdk
