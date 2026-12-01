@@ -120,6 +120,8 @@ func printApply(cmd *cobra.Command, opts *Options, result engine.ApplyResult, ap
 		if result.RolledBack {
 			fmt.Fprintln(out, "结果: 已自动回滚到本次备份，原文件内容未改变")
 		}
+	case result.DryRun:
+		fmt.Fprintln(out, "结果: dry-run，未写盘")
 	case result.Changed:
 		fmt.Fprintln(out, "结果: 已切换为 network=default")
 	default:

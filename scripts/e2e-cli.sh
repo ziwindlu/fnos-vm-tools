@@ -348,6 +348,29 @@ expect_exit 3 "$BIN" apply vm-ovs --root "$ROOT" --yes
 assert_contains "$WORK/err.txt" "--create-default-network" "default 未定义"
 ok "default 未定义且未加 --create-default-network → exit 3"
 
+# 无权限写入：libvirt 目录真实不可写（EACCES）。以 root 运行时 chmod 555 不生效，
+# 该断言跳过，单元测试 TestApplyBackupPermissionDenied 仍覆盖同一契约。
+if [ "$(id -u)" -eq 0 ]; then
+	printf '  SKIP 以 root 运行：chmod 555 不会产生 EACCES\n'
+else
+	reset_env
+	PERM_ROOT="$WORK/permroot"
+	mkdir -p "$PERM_ROOT/etc/libvirt/qemu"
+	cp "$QEMU/vm-ovs.xml" "$PERM_ROOT/etc/libvirt/qemu/vm-ovs.xml"
+	chmod 644 "$PERM_ROOT/etc/libvirt/qemu/vm-ovs.xml"
+	chmod 555 "$PERM_ROOT/etc/libvirt/qemu"
+	expect_exit 3 "$BIN" apply vm-ovs --root "$PERM_ROOT" --no-virsh --yes
+	assert_contains "$WORK/err.txt" "sudo fnvm apply vm-ovs" "无权限提示"
+	if [ "$(sha "$PERM_ROOT/etc/libvirt/qemu/vm-ovs.xml")" != "$(sha "$WORK/orig.xml")" ]; then
+		fail "无权限时不应改动原文件"
+	fi
+	if [ -d "$PERM_ROOT/etc/libvirt/qemu/fnvm-backups" ]; then
+		fail "无权限时不应创建备份目录"
+	fi
+	chmod 755 "$PERM_ROOT/etc/libvirt/qemu"
+	ok "libvirt 目录不可写 → exit 3 + sudo 提示，且未写盘"
+fi
+
 # ---------------------------------------------------------------------------
 printf '\n== --create-default-network ==\n'
 reset_env

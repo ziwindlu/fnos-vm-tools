@@ -102,6 +102,12 @@ func TestApplyDryRun(t *testing.T) {
 	if !strings.Contains(stdout, "--- a/vm-ovs.xml") {
 		t.Errorf("dry-run 应输出 diff:\n%s", stdout)
 	}
+	if strings.Contains(stdout, "结果: 已切换为 network=default") {
+		t.Errorf("dry-run 未写盘，不应声称已切换:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "结果: dry-run") {
+		t.Errorf("dry-run 的结果行应说明未写盘:\n%s", stdout)
+	}
 	if string(root.ReadFile(t, "etc/libvirt/qemu/vm-ovs.xml")) != cliOvsXML {
 		t.Error("dry-run 不应修改文件")
 	}

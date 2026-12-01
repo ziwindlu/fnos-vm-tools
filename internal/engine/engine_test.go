@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -481,6 +482,11 @@ func TestApplyConflictDuringBackupWindow(t *testing.T) {
 	if data := applied(t, fsys); data != defaultXML {
 		t.Error("冲突时不应覆盖外部改动")
 	}
+	for _, file := range fsys.Files() {
+		if strings.HasPrefix(file, backupDir+"/") {
+			t.Errorf("冲突（exit 4）时不应留下会成为「最新备份」的旧版本备份: %s", file)
+		}
+	}
 }
 
 func TestApplyBackupDirOverride(t *testing.T) {
@@ -596,6 +602,83 @@ func TestApplyPermissionDenied(t *testing.T) {
 	_, err := e.Apply("vm-ovs", engine.ApplyOptions{})
 	if !errors.Is(err, engine.ErrPrecondition) {
 		t.Fatalf("err = %v, want ErrPrecondition", err)
+	}
+}
+
+// TestApplyBackupPermissionDenied locks the exit-code 3 contract for an
+// unwritable libvirt directory: the mode-bit check passes (the XML itself is
+// 0600) but the real write path gets EACCES when it creates the backup
+// directory. That must surface as a precondition with the sudo command the user
+// needs (spec decision A5), not as a generic runtime error (exit code 1).
+func TestApplyBackupPermissionDenied(t *testing.T) {
+	fsys := seededFS(t, ovsXML)
+	fsys.Fail = func(op, path string) error {
+		if op == "mkdir" && path == backupDir {
+			return &fs.PathError{Op: "mkdir", Path: path, Err: fs.ErrPermission}
+		}
+		return nil
+	}
+	e := newEngine(fsys, readyRunner())
+
+	result, err := e.Apply("vm-ovs", engine.ApplyOptions{})
+	if !errors.Is(err, engine.ErrPrecondition) {
+		t.Fatalf("备份目录不可写应映射为 ErrPrecondition（exit 3），实际: %v", err)
+	}
+	if !strings.Contains(err.Error(), "sudo fnvm apply vm-ovs") {
+		t.Errorf("错误应给出 sudo 命令提示: %v", err)
+	}
+	if data := applied(t, fsys); data != ovsXML {
+		t.Error("无权限时不应改动原文件")
+	}
+	wantStep(t, result.Steps, engine.StepBackup, engine.StatusFail)
+}
+
+// TestApplyRewritePermissionDenied is the same contract one step later: the
+// backup succeeded, but the atomic temp file in the libvirt directory cannot be
+// written.
+func TestApplyRewritePermissionDenied(t *testing.T) {
+	fsys := seededFS(t, ovsXML)
+	fsys.Fail = func(op, path string) error {
+		if op == "write" && strings.Contains(path, ".fnvm-tmp") {
+			return &fs.PathError{Op: "write", Path: path, Err: fs.ErrPermission}
+		}
+		return nil
+	}
+	e := newEngine(fsys, readyRunner())
+
+	result, err := e.Apply("vm-ovs", engine.ApplyOptions{})
+	if !errors.Is(err, engine.ErrPrecondition) {
+		t.Fatalf("目标目录不可写应映射为 ErrPrecondition（exit 3），实际: %v", err)
+	}
+	if !strings.Contains(err.Error(), "sudo fnvm apply vm-ovs") {
+		t.Errorf("错误应给出 sudo 命令提示: %v", err)
+	}
+	if data := applied(t, fsys); data != ovsXML {
+		t.Error("无权限时不应留下半截文件")
+	}
+	wantStep(t, result.Steps, engine.StepRewrite, engine.StatusFail)
+}
+
+// TestApplyNonPermissionErrorStaysRuntime protects the other side of the
+// mapping: only permission failures become preconditions. A genuine IO failure
+// (here: ENOTDIR/ENOENT while creating the backup directory) must keep exit
+// code 1.
+func TestApplyNonPermissionErrorStaysRuntime(t *testing.T) {
+	fsys := seededFS(t, ovsXML)
+	fsys.Fail = func(op, path string) error {
+		if op == "mkdir" && path == backupDir {
+			return &fs.PathError{Op: "mkdir", Path: path, Err: fs.ErrNotExist}
+		}
+		return nil
+	}
+	e := newEngine(fsys, readyRunner())
+
+	_, err := e.Apply("vm-ovs", engine.ApplyOptions{})
+	if err == nil {
+		t.Fatal("应返回错误")
+	}
+	if errors.Is(err, engine.ErrPrecondition) {
+		t.Errorf("非权限 IO 错误不应被吞成前置条件（exit 3）: %v", err)
 	}
 }
 

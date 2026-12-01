@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -106,14 +107,34 @@ func (e *Engine) Apply(query string, opts ApplyOptions) (ApplyResult, error) {
 		return result, nil
 	}
 
+	// --- conflict check (before backup) -----------------------------------
+	// Re-read the file before creating a backup: a file that changed after
+	// planning must not leave a stale backup behind, because that backup would
+	// become the "latest backup" a later plain `fnvm rollback` restores.
+	if plan.Changed {
+		current, readErr := e.fsys().ReadFile(plan.Path)
+		if readErr != nil {
+			readErr = permissionError(readErr, plan.VM.Name, fmt.Sprintf("写入前复读 %s", plan.Path))
+			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, readErr.Error())
+			return result, readErr
+		}
+		if got := sha256Hex(current); got != plan.identity.SHA256 {
+			msg := fmt.Sprintf("文件 %s 在 plan 之后已被改动（plan 时 sha256 %s，现在 %s），拒绝覆盖",
+				plan.Path, plan.identity.SHA256, got)
+			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, msg)
+			return result, fmt.Errorf("%w: %s", ErrConflict, msg)
+		}
+	}
+
 	// --- backup ------------------------------------------------------------
 	backupPath := ""
 	if plan.Changed {
 		e.setStep(&result.Plan.Steps, StepBackup, StatusRunning, "备份 "+plan.Path)
 		backupPath, err = e.createBackup(plan, opts.BackupDir)
 		if err != nil {
+			err = permissionError(err, plan.VM.Name, "创建备份")
 			e.setStep(&result.Plan.Steps, StepBackup, StatusFail, err.Error())
-			return result, fmt.Errorf("创建备份: %w", err)
+			return result, err
 		}
 		result.Backup = backupPath
 		e.setStep(&result.Plan.Steps, StepBackup, StatusOK, "已备份到 "+backupPath)
@@ -124,21 +145,11 @@ func (e *Engine) Apply(query string, opts ApplyOptions) (ApplyResult, error) {
 	// --- rewrite (atomic) --------------------------------------------------
 	if plan.Changed {
 		e.setStep(&result.Plan.Steps, StepRewrite, StatusRunning, "原子写回 "+plan.Path)
-		current, readErr := e.fsys().ReadFile(plan.Path)
-		if readErr != nil {
-			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, readErr.Error())
-			return result, fmt.Errorf("写入前复读 %s: %w", plan.Path, readErr)
-		}
-		if got := sha256Hex(current); got != plan.identity.SHA256 {
-			msg := fmt.Sprintf("文件 %s 在备份期间被改动（plan 时 sha256 %s，现在 %s），拒绝覆盖",
-				plan.Path, plan.identity.SHA256, got)
-			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, msg)
-			return result, fmt.Errorf("%w: %s", ErrConflict, msg)
-		}
 		perm := filePermOr(plan.identity.Mode, 0o600)
 		if err := writeAtomic(e.fsys(), plan.Path, plan.after, perm); err != nil {
+			err = permissionError(err, plan.VM.Name, "原子写回")
 			e.setStep(&result.Plan.Steps, StepRewrite, StatusFail, err.Error())
-			return result, fmt.Errorf("原子写回: %w", err)
+			return result, err
 		}
 		e.setStep(&result.Plan.Steps, StepRewrite, StatusOK, "已原子写回 "+plan.Path)
 	} else {
@@ -301,4 +312,21 @@ func suffix(err error) string {
 		return ""
 	}
 	return "；回滚错误: " + err.Error()
+}
+
+// permissionError classifies a failed write. A permission failure (EACCES /
+// EPERM, checked on the effective filesystem error rather than the mode bits)
+// is a precondition: it exits 3 and tells the user the exact root command to
+// run (spec decision A5). Any other error keeps the runtime exit code 1, so a
+// genuine IO failure is never silently downgraded.
+func permissionError(err error, vmName, context string) error {
+	if isPermission(err) {
+		return fmt.Errorf("%w: %s: %v；需要 root 权限，请执行: sudo fnvm apply %s",
+			ErrPrecondition, context, err, vmName)
+	}
+	return fmt.Errorf("%s: %w", context, err)
+}
+
+func isPermission(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || os.IsPermission(err)
 }
