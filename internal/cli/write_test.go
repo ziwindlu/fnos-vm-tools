@@ -210,15 +210,22 @@ func TestApplyConflictExit4(t *testing.T) {
 	if code != 4 {
 		t.Fatalf("exit = %d, want 4; stderr = %s", code, stderr)
 	}
-	var out map[string]any
+	var out struct {
+		Error struct {
+			Code int `json:"code"`
+		} `json:"error"`
+		Result struct {
+			Steps []map[string]any `json:"steps"`
+		} `json:"result"`
+	}
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
 		t.Fatalf("失败场景 --json 仍必须是合法 JSON: %v\n%s", err, stdout)
 	}
-	if out["error"] == nil || out["error"] == "" {
-		t.Errorf("JSON 应包含 error 字段: %+v", out)
+	if out.Error.Code != 4 {
+		t.Errorf("JSON error.code = %d，期望 4: %+v", out.Error.Code, out)
 	}
-	if _, ok := out["steps"]; !ok {
-		t.Errorf("JSON 应包含 steps: %+v", out)
+	if len(out.Result.Steps) == 0 {
+		t.Errorf("JSON result 应保留 steps: %+v", out)
 	}
 	if string(root.ReadFile(t, "etc/libvirt/qemu/vm-ovs.xml")) != cliOvsXML {
 		t.Error("冲突时不应覆盖文件")

@@ -728,7 +728,6 @@ func TestApplyFailureShowsAutoRollback(t *testing.T) {
 	model, seams := planOn(t, nil)
 	result := fixtureResult()
 	result.RolledBack = true
-	result.Error = "步骤 define 失败: virsh: error: failed to define domain"
 	seams.applier.result = result
 	seams.applier.applyErr = errors.New("步骤 define 失败: virsh: error: failed to define domain")
 	model, cmd := press(t, model, "enter", "y")

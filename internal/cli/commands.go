@@ -141,16 +141,30 @@ type jsonErrorPayload struct {
 	Message string `json:"message"`
 }
 
+// jsonErrorEnvelope is the one failure shape for --json: every command emits
+// the same {code,kind,message} object. Commands that already computed partial
+// results (apply/rollback/net ensure) put them under "result" instead of
+// inventing a second shape, while plain commands (list/plan) emit just "error".
 type jsonErrorEnvelope struct {
-	Error jsonErrorPayload `json:"error"`
+	Error  jsonErrorPayload `json:"error"`
+	Result any              `json:"result,omitempty"`
 }
 
+// writeJSONError emits a failure document without a partial result.
 func writeJSONError(w io.Writer, code int, err error) {
-	envelope := jsonErrorEnvelope{Error: jsonErrorPayload{
-		Code:    code,
-		Kind:    exitKind(code),
-		Message: err.Error(),
-	}}
+	writeJSONFailure(w, code, err, nil)
+}
+
+// writeJSONFailure emits the uniform failure document. result may be nil.
+func writeJSONFailure(w io.Writer, code int, err error, result any) {
+	envelope := jsonErrorEnvelope{
+		Error: jsonErrorPayload{
+			Code:    code,
+			Kind:    exitKind(code),
+			Message: err.Error(),
+		},
+		Result: result,
+	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	encoder.SetEscapeHTML(false)

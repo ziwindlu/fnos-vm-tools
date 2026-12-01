@@ -66,10 +66,19 @@ publish = jobs['publish']
 expect(build.is_a?(Hash), '缺少 job build')
 expect(publish.is_a?(Hash), '缺少 job publish')
 
-permissions = doc['permissions'] || publish['permissions'] || build['permissions']
-expect(permissions.is_a?(Hash) && permissions['contents'] == 'write',
-       'permissions.contents 必须为 write（用内置 GITHUB_TOKEN 建 Release）', "实际: #{permissions.inspect}")
-ok '权限: contents: write'
+# 写权限必须只下沉到 publish job：workflow 级与 build job 都只能是只读
+# （LZFW-219 第 7 条）。这里不接受「workflow 级 contents: write」。
+top_permissions = doc['permissions']
+top_contents = top_permissions.is_a?(Hash) ? top_permissions['contents'].to_s : ''
+expect(top_contents == 'read',
+       'workflow 级 permissions.contents 必须显式为 read（写权限只给 publish job）', "实际: #{top_permissions.inspect}")
+build_permissions = build['permissions']
+build_write = build_permissions.is_a?(Hash) && build_permissions['contents'].to_s == 'write'
+expect(!build_write, 'build job 不应声明 contents: write（它只读仓库）', "实际: #{build_permissions.inspect}")
+publish_permissions = publish['permissions']
+expect(publish_permissions.is_a?(Hash) && publish_permissions['contents'].to_s == 'write',
+       'publish job 必须单独声明 permissions.contents: write', "实际: #{publish_permissions.inspect}")
+ok '权限: workflow/build 只读，contents: write 仅 publish job'
 
 expect(build['runs-on'].to_s == 'ubuntu-latest', 'job build 必须 runs-on: ubuntu-latest', "实际: #{build['runs-on'].inspect}")
 matrix = build.dig('strategy', 'matrix') || {}
@@ -112,6 +121,20 @@ expect(publish_runs.include?('gh release create'), 'job publish 必须用 gh rel
 expect(publish_runs.include?('--clobber') && (publish_runs.include?('gh release upload') || publish_runs.include?('gh release edit')),
        'Release 必须幂等：已存在时 gh release upload --clobber / edit 而不是失败')
 ok 'job publish: 下载产物 + gh release create/幂等更新'
+
+# tag 防护（LZFW-219 第 1 条）：手动 dispatch 填一个不存在的版本号时，
+# 必须先失败退出，且绝不创建指向默认分支 HEAD 的 tag。
+publish_checkout = publish_steps.find { |s| s['uses'].to_s.start_with?('actions/checkout@') }
+expect(!publish_checkout.nil?, 'job publish 缺少 actions/checkout')
+publish_checkout_with = publish_checkout['with'] || {}
+expect(publish_checkout_with['fetch-depth'].to_s == '0',
+       'publish job 的 checkout 必须 fetch-depth: 0（否则 workflow_dispatch 看不到已有 tag）',
+       "实际: #{publish_checkout_with.inspect}")
+expect(publish_runs.include?('check-release-tag.sh'),
+       'publish 必须先用 scripts/check-release-tag.sh 校验版本号对应的 tag 已存在')
+expect(publish_runs.include?('--verify-tag'),
+       'gh release create 必须带 --verify-tag：tag 不存在时失败而不是新建 tag')
+ok 'tag 防护: fetch-depth 0 + check-release-tag.sh + --verify-tag'
 
 token = publish_steps.any? do |step|
   (step['env'] || {}).to_h.any? do |key, value|

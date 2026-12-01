@@ -133,12 +133,12 @@ type ApplyOptions struct {
 }
 
 // ApplyResult is the outcome of Engine.Apply. The embedded Plan keeps the JSON
-// shape stable with Plan.
+// shape stable with Plan. Failures are reported through the returned error, not
+// a field, so the CLI can emit one uniform error document for every command.
 type ApplyResult struct {
 	Plan
-	RolledBack bool   `json:"rolled_back"`
-	Error      string `json:"error,omitempty"`
-	DryRun     bool   `json:"dry_run,omitempty"`
+	RolledBack bool `json:"rolled_back"`
+	DryRun     bool `json:"dry_run,omitempty"`
 }
 
 // RollbackOptions controls Engine.Rollback.
@@ -157,7 +157,6 @@ type RollbackResult struct {
 	DryRun   bool     `json:"dry_run,omitempty"`
 	Steps    []Step   `json:"steps"`
 	Warnings []string `json:"warnings"`
-	Error    string   `json:"error,omitempty"`
 }
 
 // NetworkResult is the outcome of Engine.EnsureNetwork.
@@ -167,7 +166,6 @@ type NetworkResult struct {
 	Actions  []string      `json:"actions"`
 	Steps    []Step        `json:"steps"`
 	Warnings []string      `json:"warnings"`
-	Error    string        `json:"error,omitempty"`
 }
 
 // Engine performs the write path. Zero-value seams are filled with safe

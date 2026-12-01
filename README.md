@@ -180,7 +180,8 @@ sudo fnvm rollback vm-ovs
 
 ### JSON 输出
 
-所有命令支持 `--json`；失败时 stdout 仍是**一条合法 JSON**（退出码同时反映错误类别）：
+所有命令支持 `--json`；失败时 stdout 仍是**一条合法 JSON**，且所有命令使用**同一个失败信封**：
+`error` 对象 + （若有）`result` 部分结果（退出码同时反映错误类别）：
 
 ```json
 {
@@ -193,7 +194,9 @@ sudo fnvm rollback vm-ovs
 ```
 
 `kind` 取值：`usage`（2）、`precondition`（3）、`conflict`（4）、`runtime`（1）。
-`apply` / `rollback` / `net ensure` 失败时输出的是结果对象本身，并带 `"error"` 字段（含已执行的步骤）。
+`apply` / `rollback` / `net ensure` 失败时把已产生的步骤等部分结果放在 `result` 下
+（例如 `result.steps`、`result.rolled_back`），不会再有「结果对象 + error 字符串」的
+第二套形状；成功输出保持不变（没有 `error` 字段）。
 
 ### 退出码
 
@@ -312,13 +315,17 @@ internal/engine/         Plan/Apply/Rollback/EnsureNetwork（FS + Runner 抽象�
 internal/cli/            cobra 命令、输出与退出码映射
 internal/tui/            bubbletea Model/Update/View（纯 Elm 结构，可单测）
 internal/testenv/        假根、内存 FS、假 virsh（测试专用）
-scripts/verify.sh        一键验收
+scripts/verify.sh        一键验收（gofmt/vet/build/test/跨平台/seam/SKIP 语义/e2e/发布自检）
+scripts/lib/summary.sh   verify.sh 的汇总与 SKIP 退出码逻辑（被 test-verify-skip.sh 单测）
+scripts/test-verify-skip.sh  SKIP 语义脚本级测试（有 SKIP 必须 exit 3 且不打印 ALL PASS）
+scripts/seamcheck/       engine 无 os/exec 直接依赖的 AST/import 门禁（被 verify.sh 调用）
 scripts/build.sh         交叉编译到 out/（linux/amd64、linux/arm64，--all 加 darwin/arm64）
 scripts/e2e-cli.sh       假根 + 假 virsh 的 CLI 全链路 E2E
 scripts/e2e-tui.sh       tmux 真终端 TUI E2E（缺 tmux 时 SKIP 并退出 0）
 scripts/release.sh       发布打包：build.sh + tar.gz + checksums.txt（本地与 CI 共用）
-scripts/release-selftest.sh     发布自检：产物内容/权限/静态链接/版本注入/幂等 + workflow 校验
-scripts/check-release-workflow.sh  workflow 静态校验（actionlint，缺失时降级为 YAML 解析断言）
+scripts/check-release-tag.sh  发布前校验版本号已有 tag（禁止 dispatch 凭空造 tag）
+scripts/release-selftest.sh     发布自检：产物内容/权限/静态链接/版本注入/幂等/tag 防护 + workflow 校验
+scripts/check-release-workflow.sh  workflow 静态校验（actionlint + YAML 契约断言）
 testdata/fakeroot/       fixture：OVS/普通 bridge、已是 default、多网卡、title 歧义等
 internal/*/testdata/     XML 黄金文件、teatest 黄金输出
 docs/release.md          发布说明（打 tag、产物命名、校验、重跑与撤回）
@@ -334,7 +341,7 @@ go vet ./...
 go build ./...
 go test ./... -count=1
 
-bash scripts/verify.sh     # 一键验收：gofmt/vet/build/test + e2e-cli + e2e-tui + 发布自检
+bash scripts/verify.sh     # 一键验收：gofmt/vet/build/跨平台/test/engine seam/SKIP 语义/e2e-cli/e2e-tui/发布自检
 bash scripts/build.sh --all
 ```
 
@@ -370,6 +377,10 @@ bash scripts/release-selftest.sh # 发布自检（也包含在 scripts/verify.sh
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
 ```
+
+手动 `workflow_dispatch` 重跑时必须填写**已存在**的 tag：publish 会先跑
+`scripts/check-release-tag.sh`（并给 `gh release create` 加 `--verify-tag`），
+版本号没有对应 tag 就失败退出，不会替你创建指向默认分支 HEAD 的 tag。
 
 下载位置：`https://github.com/ziwindlu/fnos-vm-tools/releases`（tag 存在后即可下载；
 本仓库不提交 `out/`、`dist/` 等构建产物）。

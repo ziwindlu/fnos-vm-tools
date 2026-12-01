@@ -33,14 +33,12 @@ func newRollbackCmd(opts *Options) *cobra.Command {
 				DryRun: dryRun,
 			})
 			if opts.JSON {
-				result.Error = ""
+				opts.jsonEmitted = true
 				if rollbackErr != nil {
-					result.Error = rollbackErr.Error()
-				}
-				if err := encodeJSON(cmd, result); err != nil {
+					writeJSONFailure(cmd.OutOrStdout(), ExitCode(rollbackErr), rollbackErr, result)
+				} else if err := encodeJSON(cmd, result); err != nil {
 					return err
 				}
-				opts.jsonEmitted = true
 			} else {
 				printRollback(cmd, opts, result, rollbackErr)
 			}

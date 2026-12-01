@@ -3,8 +3,9 @@
 #
 # Runs, in order:
 #   gofmt -l . (must be empty) → go vet ./... → go build ./... →
-#   跨平台编译 → go test ./... -count=1 → engine seam 检查 →
-#   scripts/e2e-cli.sh → scripts/e2e-tui.sh → scripts/release-selftest.sh
+#   跨平台编译 → go test ./... -count=1 → engine seam 检查（AST/import）→
+#   verify.sh SKIP 语义脚本级测试 → scripts/e2e-cli.sh → scripts/e2e-tui.sh →
+#   scripts/release-selftest.sh
 #
 # Every failing step stops the run with a non-zero exit code and prints the tail
 # of that step's log plus the log path. Missing optional dependencies (tmux) are
@@ -14,6 +15,8 @@
 #     explicitly accepts those skips. `ALL PASS` is only printed when nothing
 #     was skipped, so a CI that looks at exit code or the tail cannot be fooled
 #     by a missing tmux.
+#   The summary/exit logic lives in scripts/lib/summary.sh and is itself tested
+#   by scripts/test-verify-skip.sh (deleting the exit-3 rule turns it red).
 #
 # Exit codes: 0 = every gate passed (or skips explicitly accepted),
 #             1 = a gate failed, 3 = completed with skips that were not accepted.
@@ -23,12 +26,16 @@
 # the module proxy is reachable. Override with FNVM_GOPATH.
 set -euo pipefail
 
+# shellcheck source=lib/summary.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/summary.sh"
+
 ALLOW_SKIP="${FNVM_ALLOW_SKIP:-0}"
 for arg in "$@"; do
 	case "$arg" in
 	--allow-skip) ALLOW_SKIP=1 ;;
 	-h | --help)
-		sed -n '2,22p' "$0"
+		printf '用法: %s [--allow-skip]\n\n' "$0"
+		sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'
 		exit 0
 		;;
 	*)
@@ -88,15 +95,12 @@ check_cross() {
 	GOOS=windows GOARCH=amd64 go build ./... || return 1
 }
 
-# check_engine_seams enforces spec §6: the engine must not call the os or exec
-# packages directly (only realfs.go may, and it is the FS implementation).
+# check_engine_seams enforces spec §6: the engine must not import the os or exec
+# packages directly (only realfs.go may, and it is the FS implementation). The
+# check parses imports with go/parser (scripts/seamcheck), so comments or string
+# literals mentioning os.Open can neither trip nor mask the gate.
 check_engine_seams() {
-	local offenders
-	offenders="$(grep -rnE '(^|[^[:alnum:]_])(os|exec)\.' internal/engine | grep -v '/realfs.go:' || true)"
-	if [ -n "$offenders" ]; then
-		printf '%s\n' "$offenders"
-		return 1
-	fi
+	go run ./scripts/seamcheck
 }
 
 # step <label> <command...> captures output to its own log.
@@ -135,31 +139,15 @@ step "go vet ./..." go vet ./...
 step "go build ./..." go build ./...
 step "跨平台编译（darwin/arm64 + windows/amd64）" check_cross
 step "go test ./... -count=1" go test ./... -count=1
-step "engine 无直接 os/exec 调用" check_engine_seams
+step "engine 无直接 os/exec import（AST 门禁）" check_engine_seams
+step "verify.sh SKIP 语义（脚本级测试）" bash scripts/test-verify-skip.sh
 step "e2e-cli（假根 + 假 virsh 全链路）" bash scripts/e2e-cli.sh
 step "e2e-tui（tmux 真终端）" bash scripts/e2e-tui.sh
 step "发布自检（release.sh 产物 + workflow 静态校验）" bash scripts/release-selftest.sh
 
-printf '\n== 汇总 ==\n'
-for line in "${RESULTS[@]}"; do
-	printf '%s\n' "$line"
-done
-printf '\nPASS: %d 项' "$PASS"
-if [ "$SKIP" -gt 0 ]; then
-	printf '，SKIP: %d 项（不计为通过）' "$SKIP"
-fi
-printf '\n'
-
-# SKIP 既不计入 PASS，也不能让整体看起来是全绿：默认以退出码 3 结束，
-# 只有显式 --allow-skip / FNVM_ALLOW_SKIP=1 才接受这些跳过项并退出 0。
-if [ "$SKIP" -gt 0 ]; then
-	if [ "$ALLOW_SKIP" != "1" ]; then
-		printf '结果: INCOMPLETE — %d 项通过，%d 项 SKIP（SKIP 不计为通过；如确认可接受请加 --allow-skip）\n' "$PASS" "$SKIP"
-		exit 3
-	fi
-	printf '结果: PASS — %d 项通过，%d 项 SKIP（已由 --allow-skip 接受，SKIP 不计入通过数）\n' "$PASS" "$SKIP"
-	exit 0
-fi
-printf '结果: PASS — %d 项全部通过，0 项 SKIP\n' "$PASS"
-printf 'ALL PASS\n'
+# SKIP 既不计入 PASS，也不能让整体看起来是全绿。汇总与退出码逻辑在
+# scripts/lib/summary.sh（由 scripts/test-verify-skip.sh 单独测试）。
+rc=0
+fnvm_report_summary "$PASS" "$SKIP" "$ALLOW_SKIP" "${RESULTS[@]}" || rc=$?
+exit "$rc"
 

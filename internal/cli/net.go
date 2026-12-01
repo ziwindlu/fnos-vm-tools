@@ -38,14 +38,12 @@ func newNetEnsureCmd(opts *Options) *cobra.Command {
 			eng := newEngineFor(opts)
 			result, ensureErr := eng.EnsureNetwork(engine.NetworkOptions{CreateDefaultNetwork: createNet})
 			if opts.JSON {
-				result.Error = ""
+				opts.jsonEmitted = true
 				if ensureErr != nil {
-					result.Error = ensureErr.Error()
-				}
-				if err := encodeJSON(cmd, result); err != nil {
+					writeJSONFailure(cmd.OutOrStdout(), ExitCode(ensureErr), ensureErr, result)
+				} else if err := encodeJSON(cmd, result); err != nil {
 					return err
 				}
-				opts.jsonEmitted = true
 			} else {
 				printNetEnsure(cmd, opts, result, ensureErr)
 			}

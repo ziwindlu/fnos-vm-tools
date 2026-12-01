@@ -14,8 +14,9 @@ on:
         type: string
 
 # 用仓库内置 GITHUB_TOKEN 建 Release，不引入任何自定义 secret。
+# 默认只读；写权限只下沉到 publish job（缩小写权限面）。
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.version || github.ref_name }}
@@ -66,9 +67,22 @@ jobs:
     name: publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
+    # 只有这一步需要写：创建/更新 Release 与附件。
+    permissions:
+      contents: write
     steps:
       - name: 取出仓库
         uses: actions/checkout@v4
+        with:
+          # 必须拿到全部 tag：workflow_dispatch 也要能校验版本号对应的 tag 真实存在。
+          fetch-depth: 0
+
+      # 手动 dispatch 时版本号是人工填的；tag 不存在时必须失败，绝不能
+      # 让 `gh release create` 顺手在默认分支 HEAD 上新建一个 tag。
+      - name: 校验版本号对应的 tag 已存在
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: bash scripts/check-release-tag.sh "$VERSION"
 
       - name: 下载两个架构的产物
         uses: actions/download-artifact@v4
@@ -125,6 +139,7 @@ jobs:
             gh release edit "$VERSION" --title "fnvm $VERSION" --notes-file "$notes"
           else
             gh release create "$VERSION" \
+              --verify-tag \
               --title "fnvm $VERSION" \
               --notes-file "$notes" \
               dist/*.tar.gz dist/checksums.txt

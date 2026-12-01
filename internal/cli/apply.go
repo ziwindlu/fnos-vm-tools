@@ -61,14 +61,12 @@ define 或 net-ensure 失败时会用本次备份自动回滚文件并重新 vir
 				ExpectSHA256:         expectSHA256,
 			})
 			if opts.JSON {
-				result.Error = ""
+				opts.jsonEmitted = true
 				if applyErr != nil {
-					result.Error = applyErr.Error()
-				}
-				if err := encodeJSON(cmd, result); err != nil {
+					writeJSONFailure(cmd.OutOrStdout(), ExitCode(applyErr), applyErr, result)
+				} else if err := encodeJSON(cmd, result); err != nil {
 					return err
 				}
-				opts.jsonEmitted = true
 			} else {
 				printApply(cmd, opts, result, applyErr)
 			}

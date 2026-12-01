@@ -63,6 +63,7 @@ sha256_check() {
 
 printf '== 发布自检 ==\n'
 require_file scripts/release.sh
+require_file scripts/check-release-tag.sh
 require_file .github/workflows/release.yml
 require_file docs/release.md
 require_file LICENSE
@@ -96,12 +97,9 @@ for arch in amd64 arm64; do
 	-*x*) ok "$arch 包内 fnvm 保留可执行位" ;;
 	*) fail "$arch 包内 fnvm 缺少可执行位" ;;
 	esac
-	# 发布包不得夹带构建目录、缓存或测试数据。
-	case "$names" in
-	*out/* | *.gopath* | *testdata* | *dist/*)
-		fail "$arch 包内混入了构建产物或测试数据"
-		;;
-	esac
+	# 注意：包内清单必须精确等于 fnvm/README.md/LICENSE 的断言在上面已经覆盖
+	# 「不得夹带 out/、.gopath、testdata、dist」——再加一条位于它之后的路径
+	# 检查是不可达的死代码（LZFW-219 第 6 条），已删除。
 done
 
 printf '\n-- checksums.txt --\n'
@@ -168,7 +166,41 @@ if FNVM_DIST="$WORK/dist-bad" bash scripts/release.sh "$VERSION" --arch mips >"$
 fi
 ok "非法 --arch 非零退出"
 
-# --- 5) workflow 静态校验（actionlint 或降级路径）------------------------
+# --- 5) tag 防护：不存在的版本号必须失败且不创建 tag ---------------------
+# 这条锁定 workflow_dispatch 误造 tag 的回归（LZFW-219 第 1 条）：publish 在
+# 调用 `gh release create --verify-tag` 之前先跑 scripts/check-release-tag.sh。
+printf '\n-- publish tag 防护 --\n'
+TAG_REPO="$WORK/tagrepo"
+mkdir -p "$TAG_REPO"
+(
+	cd "$TAG_REPO"
+	git init -q
+	git config user.email selftest@example.com
+	git config user.name selftest
+	printf 'x\n' >x
+	git add x
+	git commit -qm init
+	git tag "v0.0.0-selftest"
+)
+if ! (cd "$TAG_REPO" && bash "$REPO_ROOT/scripts/check-release-tag.sh" "v0.0.0-selftest" >"$WORK/tag-guard-ok.log" 2>&1); then
+	cat "$WORK/tag-guard-ok.log" >&2
+	fail "已存在的 tag 应校验通过"
+fi
+ok "已存在的 tag 校验通过"
+
+tags_before="$(cd "$TAG_REPO" && git tag -l | wc -l | tr -d ' ')"
+if (cd "$TAG_REPO" && bash "$REPO_ROOT/scripts/check-release-tag.sh" "v9.9.9-nonexistent" >"$WORK/tag-guard-fail.log" 2>&1); then
+	fail "不存在的版本号必须非零退出（否则会凭空创建 tag）"
+fi
+grep -q "没有对应的 git tag" "$WORK/tag-guard-fail.log" || {
+	cat "$WORK/tag-guard-fail.log" >&2
+	fail "失败信息应说明版本号没有对应 tag"
+}
+tags_after="$(cd "$TAG_REPO" && git tag -l | wc -l | tr -d ' ')"
+[ "$tags_before" = "$tags_after" ] || fail "校验不存在的版本号时不应创建任何 tag（$tags_before -> $tags_after）"
+ok "不存在的版本号失败退出，且没有创建任何 tag"
+
+# --- 6) workflow 静态校验（actionlint 或降级路径）------------------------
 printf '\n-- workflow 静态校验 --\n'
 bash scripts/check-release-workflow.sh || fail "workflow 静态校验失败"
 ok "workflow 静态校验通过"
