@@ -1,0 +1,11 @@
+<domain type="kvm">
+  <name>vm-dq</name>
+  <devices>
+    <interface type="bridge" custom="kept">
+      <mac address="52:54:00:01:02:03"/>
+      <source bridge="br0"/>
+      <model type="virtio"/>
+      <alias name="net0"/>
+    </interface>
+  </devices>
+</domain>

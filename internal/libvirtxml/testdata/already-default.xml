@@ -1,0 +1,10 @@
+<domain type='kvm'>
+  <name>vm-default</name>
+  <devices>
+    <interface type='network'>
+      <mac address='52:54:00:aa:bb:cc'/>
+      <source network='default'/>
+      <model type='virtio'/>
+    </interface>
+  </devices>
+</domain>

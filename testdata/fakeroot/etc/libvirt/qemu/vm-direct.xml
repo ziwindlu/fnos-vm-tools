@@ -1,0 +1,13 @@
+<domain type='kvm'>
+  <name>vm-direct</name>
+  <uuid>22222222-2222-2222-2222-222222222222</uuid>
+  <title>OpenWrt Direct</title>
+  <memory unit='KiB'>2097152</memory>
+  <devices>
+    <interface type='direct'>
+      <mac address='52:54:00:11:22:33'/>
+      <source dev='enp1s0' mode='bridge'/>
+      <model type='virtio'/>
+    </interface>
+  </devices>
+</domain>

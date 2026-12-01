@@ -1,0 +1,10 @@
+<domain type='kvm'>
+  <name>vm-crlf</name>
+  <devices>
+    <interface type='network'>
+      <mac address='52:54:00:0a:0b:0c'/>
+      <source network='default'/>
+      <model type='virtio'/>
+    </interface>
+  </devices>
+</domain>

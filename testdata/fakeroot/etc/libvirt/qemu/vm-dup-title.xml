@@ -1,0 +1,13 @@
+<domain type='kvm'>
+  <name>vm-dup-title</name>
+  <uuid>66666666-6666-6666-6666-666666666666</uuid>
+  <title>Windows 11 LTSC</title>
+  <memory unit='KiB'>4194304</memory>
+  <devices>
+    <interface type='bridge'>
+      <mac address='52:54:00:99:99:99'/>
+      <source bridge='br0'/>
+      <model type='virtio'/>
+    </interface>
+  </devices>
+</domain>

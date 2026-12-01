@@ -1,0 +1,13 @@
+<domain type='kvm'>
+  <name>vm-default</name>
+  <uuid>33333333-3333-3333-3333-333333333333</uuid>
+  <title>Debian NAT</title>
+  <memory unit='KiB'>1048576</memory>
+  <devices>
+    <interface type='network'>
+      <mac address='52:54:00:aa:bb:cc'/>
+      <source network='default'/>
+      <model type='virtio'/>
+    </interface>
+  </devices>
+</domain>

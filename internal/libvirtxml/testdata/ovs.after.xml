@@ -1,0 +1,16 @@
+<domain type='kvm'>
+  <name>vm-ovs</name>
+  <uuid>11111111-1111-1111-1111-111111111111</uuid>
+  <title>Windows 11 LTSC</title>
+  <devices>
+    <interface type='network'>
+      <mac address='ba:c6:8a:28:bb:f4'/>
+      <source network='default'/>
+      <model type='virtio'/>
+      <address type='pci' domain='0x0000' bus='0x01' slot='0x00' function='0x0'/>
+      <filterref filter='clean-traffic'/>
+      <alias name='net0'/>
+      <boot order='1'/>
+    </interface>
+  </devices>
+</domain>

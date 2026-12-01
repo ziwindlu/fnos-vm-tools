@@ -1,0 +1,18 @@
+<domain type='kvm'>
+  <name>vm-multi</name>
+  <uuid>44444444-4444-4444-4444-444444444444</uuid>
+  <title>Multi NIC</title>
+  <memory unit='KiB'>2097152</memory>
+  <devices>
+    <interface type='bridge'>
+      <mac address='52:54:00:00:00:01'/>
+      <source bridge='br0'/>
+      <model type='virtio'/>
+    </interface>
+    <interface type='bridge'>
+      <mac address='52:54:00:00:00:02'/>
+      <source bridge='br1'/>
+      <model type='e1000'/>
+    </interface>
+  </devices>
+</domain>
