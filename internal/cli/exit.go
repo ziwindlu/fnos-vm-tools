@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ziwindlu/fnos-vm-tools/internal/engine"
 	"github.com/ziwindlu/fnos-vm-tools/internal/libvirtxml"
 	"github.com/ziwindlu/fnos-vm-tools/internal/vm"
 )
@@ -45,8 +46,12 @@ func ExitCode(err error) int {
 	switch {
 	case errors.Is(err, vm.ErrNotFound), errors.Is(err, vm.ErrAmbiguous):
 		return ExitUsage
-	case errors.Is(err, libvirtxml.ErrUnsupportedInterface):
+	case errors.Is(err, engine.ErrNoBackup):
+		return ExitUsage
+	case errors.Is(err, libvirtxml.ErrUnsupportedInterface), errors.Is(err, engine.ErrPrecondition):
 		return ExitPrecondition
+	case errors.Is(err, engine.ErrConflict):
+		return ExitConflict
 	default:
 		return ExitRuntime
 	}

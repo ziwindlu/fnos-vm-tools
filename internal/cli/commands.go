@@ -64,9 +64,11 @@ func New(opts *Options) *cobra.Command {
 		Short: "飞牛OS（fnOS）虚拟机 NAT 网络切换工具",
 		Long: `fnvm 把 fnOS 虚拟机的网络从 bridge/OVS 切换到 libvirt 的 default NAT 网络。
 
-当前版本只提供只读能力，不会写盘、也不会调用 virsh：
-  list  列出虚拟机与当前网卡
-  plan  预览改动：原因、统一 diff 与将要执行的动作
+  list            列出虚拟机与当前网卡
+  plan <vm>       只读预览：原因、统一 diff 与动作清单
+  apply <vm>      备份 → 原子写回 → virsh define → 保障 default 网络（失败自动回滚）
+  rollback <vm>   从备份恢复 XML 并 virsh define
+  net ensure      保障 default NAT 网络已定义、active 且开机自启
 
 退出码：0 成功/无需变更，1 运行期错误，2 用法错误，3 前置条件拒绝，4 状态冲突`,
 		SilenceUsage:  true,
@@ -79,7 +81,7 @@ func New(opts *Options) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_ = cmd.Help()
-			return usageErrorf("缺少子命令（list 或 plan）")
+			return usageErrorf("缺少子命令（list / plan / apply / rollback / net）")
 		},
 	}
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
@@ -96,7 +98,7 @@ func New(opts *Options) *cobra.Command {
 	flags.BoolVar(&opts.Quiet, "quiet", false, "精简输出")
 	flags.BoolVar(&opts.Verbose, "verbose", false, "输出诊断信息")
 
-	root.AddCommand(newListCmd(opts), newPlanCmd(opts))
+	root.AddCommand(newListCmd(opts), newPlanCmd(opts), newApplyCmd(opts), newRollbackCmd(opts), newNetCmd(opts))
 	return root
 }
 

@@ -5,6 +5,7 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,11 +33,38 @@ type VM struct {
 	Domain     *libvirtxml.Domain
 }
 
+// FileSystem is the file access seam used by Scanner. It is the subset of the
+// engine filesystem abstraction needed for discovery, so callers that already
+// own an abstract filesystem (for example the engine, which must not call os.*)
+// can scan the same fake root they write to.
+//
+// The zero value (nil FS) means the real operating system.
+type FileSystem interface {
+	ReadDir(name string) ([]fs.DirEntry, error)
+	ReadFile(name string) ([]byte, error)
+}
+
 // Scanner discovers domains in one libvirt qemu directory.
 type Scanner struct {
 	LibvirtDir string
 	// Runner reads live state via virsh. Nil means the state is "unknown".
 	Runner virsh.Runner
+	// FS reads the XML files. Nil means the real operating system.
+	FS FileSystem
+}
+
+func (s *Scanner) readDir() ([]fs.DirEntry, error) {
+	if s.FS != nil {
+		return s.FS.ReadDir(s.LibvirtDir)
+	}
+	return os.ReadDir(s.LibvirtDir)
+}
+
+func (s *Scanner) readFile(path string) ([]byte, error) {
+	if s.FS != nil {
+		return s.FS.ReadFile(path)
+	}
+	return os.ReadFile(path)
 }
 
 // ScanResult is the set of discovered domains plus non-fatal diagnostics.
@@ -51,7 +79,7 @@ func (s *Scanner) Scan() (ScanResult, error) {
 	if strings.TrimSpace(s.LibvirtDir) == "" {
 		return ScanResult{}, errors.New("vm: 未指定 libvirt 目录")
 	}
-	entries, err := os.ReadDir(s.LibvirtDir)
+	entries, err := s.readDir()
 	if err != nil {
 		return ScanResult{}, fmt.Errorf("vm: 读取目录 %s: %w", s.LibvirtDir, err)
 	}
@@ -64,7 +92,7 @@ func (s *Scanner) Scan() (ScanResult, error) {
 		if err != nil {
 			path = filepath.Join(s.LibvirtDir, entry.Name())
 		}
-		data, err := os.ReadFile(path)
+		data, err := s.readFile(path)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: 读取失败: %v", path, err))
 			continue
