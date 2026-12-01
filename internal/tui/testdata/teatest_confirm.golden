@@ -1,0 +1,11 @@
+fnvm · 飞牛虚拟机 NAT 切换
+确认: Windows 11 LTSC (vm-ovs)
+
+目标文件: /fake/etc/libvirt/qemu/vm-ovs.xml
+需要 root: 否
+VM 运行中: 否
+将写入的备份: /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml
+
+将执行: 备份 → 原子写回 → virsh define → 保障 default 网络 → 校验
+
+y 执行   n/esc 返回计划

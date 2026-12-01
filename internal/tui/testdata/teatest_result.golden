@@ -1,0 +1,15 @@
+fnvm · 飞牛虚拟机 NAT 切换
+结果: 已切换为 network=default
+VM: Windows 11 LTSC (vm-ovs)
+备份: /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml
+回滚命令: sudo fnvm rollback vm-ovs --backup /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml
+
+步骤:
+  1. precheck   ok       前置条件通过
+  2. backup     ok       已备份到 /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml
+  3. rewrite    ok       已原子写回 /fake/etc/libvirt/qemu/vm-ovs.xml
+  4. define     ok       virsh define /fake/etc/libvirt/qemu/vm-ovs.xml
+  5. net-ensure ok       default 网络已就绪
+  6. verify     ok       写回内容与计划一致，网卡已为 network=default
+
+r 重扫   q 退出

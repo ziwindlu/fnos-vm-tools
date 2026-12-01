@@ -69,6 +69,7 @@ func New(opts *Options) *cobra.Command {
   apply <vm>      备份 → 原子写回 → virsh define → 保障 default 网络（失败自动回滚）
   rollback <vm>   从备份恢复 XML 并 virsh define
   net ensure      保障 default NAT 网络已定义、active 且开机自启
+  tui             交互界面（无参数且 stdout 是 TTY 时自动进入）
 
 退出码：0 成功/无需变更，1 运行期错误，2 用法错误，3 前置条件拒绝，4 状态冲突`,
 		SilenceUsage:  true,
@@ -80,8 +81,7 @@ func New(opts *Options) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = cmd.Help()
-			return usageErrorf("缺少子命令（list / plan / apply / rollback / net）")
+			return tuiOrHelp(cmd, opts)
 		},
 	}
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
@@ -98,7 +98,7 @@ func New(opts *Options) *cobra.Command {
 	flags.BoolVar(&opts.Quiet, "quiet", false, "精简输出")
 	flags.BoolVar(&opts.Verbose, "verbose", false, "输出诊断信息")
 
-	root.AddCommand(newListCmd(opts), newPlanCmd(opts), newApplyCmd(opts), newRollbackCmd(opts), newNetCmd(opts))
+	root.AddCommand(newListCmd(opts), newPlanCmd(opts), newApplyCmd(opts), newRollbackCmd(opts), newNetCmd(opts), newTUICmd(opts))
 	return root
 }
 

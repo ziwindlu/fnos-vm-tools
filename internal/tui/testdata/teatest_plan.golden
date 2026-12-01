@@ -1,0 +1,26 @@
+fnvm · 飞牛虚拟机 NAT 切换
+计划: Windows 11 LTSC (vm-ovs)  状态: shut off
+文件: /fake/etc/libvirt/qemu/vm-ovs.xml
+备份: /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml
+
+原因: bridge → network=default，将移除 OVS virtualport 与 bridge source
+
+差异 第 1-8 行 / 共 8 行  ↑↓ 滚动  PgUp/PgDn 翻页  g/G 首尾
+--- a/vm-ovs.xml
++++ b/vm-ovs.xml
+@@ -1,4 +1,4 @@
+-  <interface type='bridge'>
++  <interface type='network'>
+     <mac address='ba:c6:8a:28:bb:f4'/>
+-    <source bridge='enp9s0-ovs'/>
++    <source network='default'/>
+
+动作:
+  1. precheck   ok       前置条件通过
+  2. backup     pending  备份到 /fake/etc/libvirt/qemu/fnvm-backups/vm-ovs.20261201T000000Z.xml
+  3. rewrite    pending  原子写回 /fake/etc/libvirt/qemu/vm-ovs.xml
+  4. define     pending  virsh define /fake/etc/libvirt/qemu/vm-ovs.xml
+  5. net-ensure pending  default 网络已就绪
+  6. verify     pending  校验写回后的 XML
+
+enter 继续   esc 返回
