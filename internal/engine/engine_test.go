@@ -494,6 +494,44 @@ func TestApplyConflictDuringBackupWindow(t *testing.T) {
 	wantStep(t, result.Steps, engine.StepRewrite, engine.StatusFail)
 }
 
+func TestApplyConflictBackupRemoveFailureIsReported(t *testing.T) {
+	fsys := seededFS(t, ovsXML)
+	// Two faults at once: the external edit lands during the backup write (so
+	// the conflict path runs), and deleting this run's backup fails. The error
+	// must not be swallowed: a leftover backup would become the "latest backup"
+	// that a plain `fnvm rollback` restores over the externally edited file.
+	fsys.Fail = func(op, path string) error {
+		if op == "write" && strings.HasPrefix(path, backupDir+"/") {
+			fsys.SeedFile(vmPath, []byte(defaultXML), 0o600)
+		}
+		if op == "remove" && strings.HasPrefix(path, backupDir+"/") {
+			return testenv.ErrFake
+		}
+		return nil
+	}
+	e := newEngine(fsys, readyRunner())
+
+	result, err := e.Apply("vm-ovs", engine.ApplyOptions{})
+	if !errors.Is(err, engine.ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if data := applied(t, fsys); data != defaultXML {
+		t.Error("冲突时不应覆盖外部改动")
+	}
+	joined := strings.Join(result.Warnings, "\n")
+	if !strings.Contains(joined, "删除本次备份失败") {
+		t.Errorf("删除备份失败必须写入 warnings，实际: %v", result.Warnings)
+	}
+	if result.Backup == "" {
+		t.Error("备份删除失败时 result.Backup 应保留路径，供用户人工处理")
+	}
+	if !strings.Contains(joined, result.Backup) {
+		t.Errorf("warning 应指出残留备份路径 %q，实际: %v", result.Backup, result.Warnings)
+	}
+	wantStep(t, result.Steps, engine.StepBackup, engine.StatusSkipped)
+	wantStep(t, result.Steps, engine.StepRewrite, engine.StatusFail)
+}
+
 func TestApplyBackupDirOverride(t *testing.T) {
 	fsys := seededFS(t, ovsXML)
 	custom := filepath.Join(libvirtDir, "custom-backups")

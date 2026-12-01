@@ -1,0 +1,131 @@
+name: release
+
+# 打一个 v* tag 就自动：验证 → 打包 linux/amd64 + linux/arm64 → 创建/更新 GitHub Release。
+# workflow_dispatch 用于手动重跑（必须给版本号，因为手动触发时没有 tag）。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要发布的版本号（手动重跑必填，例如 v0.1.0）'
+        required: true
+        type: string
+
+# 用仓库内置 GITHUB_TOKEN 建 Release，不引入任何自定义 secret。
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build linux/${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: 取出仓库
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Go（版本跟 go.mod 走）
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # tmux 缺失时 e2e-tui 会 SKIP，verify.sh 会因此以退出码 3 结束：
+      # 跳过不计为通过，发布必须被阻断，不能假绿。
+      - name: 一键验收（含发布自检）
+        run: bash scripts/verify.sh
+
+      - name: 打包
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/release.sh "$VERSION" --arch "$ARCH"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnvm-release-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取出仓库
+        uses: actions/checkout@v4
+
+      - name: 下载两个架构的产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fnvm-release-*
+          path: dist
+
+      - name: 合并产物并校验
+        run: |
+          set -euo pipefail
+          mv dist/fnvm-release-*/*.tar.gz dist/
+          cat dist/fnvm-release-*/checksums.txt | sort -k2 > dist/checksums.txt
+          rm -rf dist/fnvm-release-*
+          ( cd dist && sha256sum -c checksums.txt )
+          ls -l dist
+
+      - name: 创建或更新 Release（幂等）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="$(mktemp)"
+          {
+            echo "## fnvm ${VERSION}"
+            echo
+            echo "平台：linux/amd64、linux/arm64（CGO_ENABLED=0 静态链接单二进制，可直接在 fnOS / Debian 运行）"
+            echo
+            echo "### 产物"
+            echo
+            echo '| 文件 | 说明 |'
+            echo '| --- | --- |'
+            echo "| \`fnvm_${VERSION}_linux_amd64.tar.gz\` | x86_64（含 fnvm / README.md / LICENSE） |"
+            echo "| \`fnvm_${VERSION}_linux_arm64.tar.gz\` | arm64（含 fnvm / README.md / LICENSE） |"
+            echo '| `checksums.txt` | 两个包的 sha256 校验和 |'
+            echo
+            echo '### 校验'
+            echo
+            echo '```bash'
+            echo 'sha256sum -c checksums.txt       # macOS: shasum -a 256 -c checksums.txt'
+            echo '```'
+            echo
+            echo '### 使用'
+            echo
+            echo '```bash'
+            echo "tar -xzf fnvm_${VERSION}_linux_amd64.tar.gz"
+            echo './fnvm --help'
+            echo '```'
+            echo
+            echo "发布说明与回滚步骤见仓库 \`docs/release.md\`。"
+          } >"$notes"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" dist/*.tar.gz dist/checksums.txt --clobber
+            gh release edit "$VERSION" --title "fnvm $VERSION" --notes-file "$notes"
+          else
+            gh release create "$VERSION" \
+              --title "fnvm $VERSION" \
+              --notes-file "$notes" \
+              dist/*.tar.gz dist/checksums.txt
+          fi

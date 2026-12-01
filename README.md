@@ -113,7 +113,7 @@ fnvm version   [--json]
 `fnvm list --root ./testdata/fakeroot --no-virsh`（示例数据，路径已省略）：
 
 ```text
-标题               域名称           状态       网卡类型           来源
+标题               域名称           状态       当前网卡类型         来源
 Debian NAT       vm-default    unknown  network        default
 OpenWrt Direct   vm-direct     unknown  direct         enp1s0
 Windows 11 LTSC  vm-dup-title  unknown  bridge         br0
@@ -316,9 +316,12 @@ scripts/verify.sh        一键验收
 scripts/build.sh         交叉编译到 out/（linux/amd64、linux/arm64，--all 加 darwin/arm64）
 scripts/e2e-cli.sh       假根 + 假 virsh 的 CLI 全链路 E2E
 scripts/e2e-tui.sh       tmux 真终端 TUI E2E（缺 tmux 时 SKIP 并退出 0）
+scripts/release.sh       发布打包：build.sh + tar.gz + checksums.txt（本地与 CI 共用）
+scripts/release-selftest.sh     发布自检：产物内容/权限/静态链接/版本注入/幂等 + workflow 校验
+scripts/check-release-workflow.sh  workflow 静态校验（actionlint，缺失时降级为 YAML 解析断言）
 testdata/fakeroot/       fixture：OVS/普通 bridge、已是 default、多网卡、title 歧义等
 internal/*/testdata/     XML 黄金文件、teatest 黄金输出
-docs/release.md          发布说明（由发布票提供）
+docs/release.md          发布说明（打 tag、产物命名、校验、重跑与撤回）
 ```
 
 常用命令（本机沙箱不允许写 `~/go`，脚本会自动把缓存指到工作区 `../.gopath`）：
@@ -331,9 +334,13 @@ go vet ./...
 go build ./...
 go test ./... -count=1
 
-bash scripts/verify.sh     # 一键验收：gofmt/vet/build/test + e2e-cli + e2e-tui
+bash scripts/verify.sh     # 一键验收：gofmt/vet/build/test + e2e-cli + e2e-tui + 发布自检
 bash scripts/build.sh --all
 ```
+
+`scripts/verify.sh` 的 SKIP 语义：出现 SKIP（例如环境缺 `tmux`）时汇总尾行会带 SKIP 计数、
+退出码为 **3（INCOMPLETE）**，不会打印 `ALL PASS`；显式接受跳过项才用
+`bash scripts/verify.sh --allow-skip`（发布链路不使用该开关）。
 
 测试分层：
 
@@ -347,19 +354,28 @@ bash scripts/build.sh --all
 
 ## 发布
 
-发布产物与自动发布流程（tag → CI 打包 linux/amd64 + linux/arm64 → GitHub Release）见
-**`docs/release.md`**（由发布票提供）。本地只需要稳定命名的单二进制：
+linux/amd64 与 linux/arm64 的发布包由 `scripts/release.sh` 一次产出，打 tag 后由
+`.github/workflows/release.yml` 自动创建 GitHub Release。细节（tag 命令、撤回、手动重跑、
+`GITHUB_TOKEN` 权限）见 **`docs/release.md`**。
 
 ```bash
-bash scripts/build.sh --all
-# out/fnvm-linux-amd64
-# out/fnvm-linux-arm64
-# out/fnvm-darwin-arm64（--all 追加，本地验证用）
+bash scripts/build.sh --all      # 只编译：out/fnvm-linux-amd64、out/fnvm-linux-arm64（+ darwin）
+bash scripts/release.sh v0.1.0   # 打包：dist/fnvm_v0.1.0_linux_{amd64,arm64}.tar.gz + checksums.txt
+(cd dist && sha256sum -c checksums.txt)          # macOS: (cd dist && shasum -a 256 -c checksums.txt)
+bash scripts/release-selftest.sh # 发布自检（也包含在 scripts/verify.sh 里）
 ```
 
+真实发布只需要维护者打一个 tag（CI 自动完成打包 + 上传 Release）：
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+下载位置：`https://github.com/ziwindlu/fnos-vm-tools/releases`（tag 存在后即可下载；
+本仓库不提交 `out/`、`dist/` 等构建产物）。
+
 `scripts/build.sh` 只负责编译（`CGO_ENABLED=0`、`-trimpath`、注入 `main.version`/`main.commit`），
-不做 tar/checksum 打包；打包、校验和与 Release 由发布链路负责，避免出现第二套发布流程。
-不提交 `out/`、`dist/` 等构建产物。
+`scripts/release.sh` 只做「调用 build.sh + tar + checksums」，二者共同构成唯一一套发布实现。
 
 ## 本地化说明
 

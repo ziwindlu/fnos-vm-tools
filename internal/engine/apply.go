@@ -137,11 +137,21 @@ func (e *Engine) Apply(query string, opts ApplyOptions) (ApplyResult, error) {
 		}
 		if got := sha256Hex(current); got != plan.identity.SHA256 {
 			if backupPath != "" {
-				_ = e.fsys().Remove(backupPath)
-				backupPath = ""
-				result.Backup = ""
-				e.setStep(&result.Plan.Steps, StepBackup, StatusSkipped,
-					"检测到外部改动：本次备份已删除，不覆盖目标文件")
+				// Removing the fresh backup is best-effort, but a failure must
+				// not be silent: the leftover file would still be a candidate
+				// for "latest backup" in a later plain `fnvm rollback`.
+				if rmErr := e.fsys().Remove(backupPath); rmErr != nil {
+					result.Warnings = append(result.Warnings, fmt.Sprintf(
+						"冲突时删除本次备份失败: %v（残留文件 %s 可能被后续 fnvm rollback 当作最新备份，请人工确认）",
+						rmErr, backupPath))
+					e.setStep(&result.Plan.Steps, StepBackup, StatusSkipped,
+						"检测到外部改动：本次备份删除失败，残留 "+backupPath)
+				} else {
+					backupPath = ""
+					result.Backup = ""
+					e.setStep(&result.Plan.Steps, StepBackup, StatusSkipped,
+						"检测到外部改动：本次备份已删除，不覆盖目标文件")
+				}
 			}
 			msg := fmt.Sprintf("文件 %s 在 plan 之后已被改动（plan 时 sha256 %s，现在 %s），拒绝覆盖",
 				plan.Path, plan.identity.SHA256, got)

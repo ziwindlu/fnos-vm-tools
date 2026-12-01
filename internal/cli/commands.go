@@ -285,7 +285,7 @@ func runList(cmd *cobra.Command, opts *Options) error {
 	}
 
 	writer := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(writer, "标题\t域名称\t状态\t网卡类型\t来源")
+	fmt.Fprintln(writer, "标题\t域名称\t状态\t当前网卡类型\t来源")
 	for _, v := range result.VMs {
 		types, sources := interfaceColumns(v.Interfaces)
 		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n", displayTitle(v), v.DomainName, v.State, types, sources)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -32,10 +33,26 @@ func TestListTable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr)
 	}
-	for _, want := range []string{"标题", "域名称", "状态", "网卡类型", "来源", "vm-ovs", "Windows 11 LTSC", "unknown", "bridge", "enp9s0-ovs"} {
+	for _, want := range []string{"标题", "域名称", "状态", "当前网卡类型", "来源", "vm-ovs", "Windows 11 LTSC", "unknown", "bridge", "enp9s0-ovs"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("list 输出缺少 %q:\n%s", want, stdout)
 		}
+	}
+}
+
+// TestListHeaderUsesSpecColumnName 锁定票 5 的收尾对齐：CLI 表头必须用规格与
+// TUI 一致的「当前网卡类型」，不能退回旧的「网卡类型」。
+func TestListHeaderUsesSpecColumnName(t *testing.T) {
+	code, stdout, stderr := run(t, "list", "--root", fakeroot(t), "--no-virsh")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	header := strings.SplitN(stdout, "\n", 2)[0]
+	if !strings.Contains(header, "当前网卡类型") {
+		t.Errorf("list 表头应包含规格列名「当前网卡类型」，实际: %q", header)
+	}
+	if regexp.MustCompile(`(^|\s)网卡类型(\s|$)`).MatchString(header) {
+		t.Errorf("list 表头不应再出现孤立的旧列名「网卡类型」，实际: %q", header)
 	}
 }
 

@@ -3,17 +3,40 @@
 #
 # Runs, in order:
 #   gofmt -l . (must be empty) → go vet ./... → go build ./... →
-#   go test ./... -count=1 → scripts/e2e-cli.sh → scripts/e2e-tui.sh
+#   跨平台编译 → go test ./... -count=1 → engine seam 检查 →
+#   scripts/e2e-cli.sh → scripts/e2e-tui.sh → scripts/release-selftest.sh
 #
 # Every failing step stops the run with a non-zero exit code and prints the tail
 # of that step's log plus the log path. Missing optional dependencies (tmux) are
-# reported as SKIP — never as a silent pass — so the summary always says what
-# really ran.
+# reported as SKIP — never as a silent pass:
+#   - the tail line always carries the SKIP count;
+#   - the exit code is 3 (INCOMPLETE) unless --allow-skip / FNVM_ALLOW_SKIP=1
+#     explicitly accepts those skips. `ALL PASS` is only printed when nothing
+#     was skipped, so a CI that looks at exit code or the tail cannot be fooled
+#     by a missing tmux.
+#
+# Exit codes: 0 = every gate passed (or skips explicitly accepted),
+#             1 = a gate failed, 3 = completed with skips that were not accepted.
 #
 # The Go module/build caches live inside the workspace (../.gopath) because this
 # sandbox cannot write ~/go; a fresh clone works with an empty cache as long as
 # the module proxy is reachable. Override with FNVM_GOPATH.
 set -euo pipefail
+
+ALLOW_SKIP="${FNVM_ALLOW_SKIP:-0}"
+for arg in "$@"; do
+	case "$arg" in
+	--allow-skip) ALLOW_SKIP=1 ;;
+	-h | --help)
+		sed -n '2,22p' "$0"
+		exit 0
+		;;
+	*)
+		printf 'FAIL: 未知参数 %q（可用: --allow-skip）\n' "$arg" >&2
+		exit 2
+		;;
+	esac
+done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -115,6 +138,7 @@ step "go test ./... -count=1" go test ./... -count=1
 step "engine 无直接 os/exec 调用" check_engine_seams
 step "e2e-cli（假根 + 假 virsh 全链路）" bash scripts/e2e-cli.sh
 step "e2e-tui（tmux 真终端）" bash scripts/e2e-tui.sh
+step "发布自检（release.sh 产物 + workflow 静态校验）" bash scripts/release-selftest.sh
 
 printf '\n== 汇总 ==\n'
 for line in "${RESULTS[@]}"; do
@@ -122,7 +146,20 @@ for line in "${RESULTS[@]}"; do
 done
 printf '\nPASS: %d 项' "$PASS"
 if [ "$SKIP" -gt 0 ]; then
-	printf '，SKIP: %d 项（已在上方列出原因，不计为通过）' "$SKIP"
+	printf '，SKIP: %d 项（不计为通过）' "$SKIP"
 fi
 printf '\n'
+
+# SKIP 既不计入 PASS，也不能让整体看起来是全绿：默认以退出码 3 结束，
+# 只有显式 --allow-skip / FNVM_ALLOW_SKIP=1 才接受这些跳过项并退出 0。
+if [ "$SKIP" -gt 0 ]; then
+	if [ "$ALLOW_SKIP" != "1" ]; then
+		printf '结果: INCOMPLETE — %d 项通过，%d 项 SKIP（SKIP 不计为通过；如确认可接受请加 --allow-skip）\n' "$PASS" "$SKIP"
+		exit 3
+	fi
+	printf '结果: PASS — %d 项通过，%d 项 SKIP（已由 --allow-skip 接受，SKIP 不计入通过数）\n' "$PASS" "$SKIP"
+	exit 0
+fi
+printf '结果: PASS — %d 项全部通过，0 项 SKIP\n' "$PASS"
 printf 'ALL PASS\n'
+
